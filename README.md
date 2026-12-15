@@ -21,6 +21,13 @@ npm start
 
 The server listens on `0.0.0.0:8764` by default (override with `PORT`).
 
+## Docker
+
+```bash
+docker build -t astrotuxa:latest .
+docker run -d --name astrotuxa -p 8764:8764 astrotuxa:latest
+```
+
 ## Development & Tests
 
 ```bash
