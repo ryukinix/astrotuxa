@@ -1,0 +1,967 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  GRID_SIZE,
+  createInitialState,
+  placeTile,
+  rotatePiece,
+  type CellCoord,
+  type CursorPiece,
+  type GameState,
+  type MergingTile,
+  type PlacedCell,
+  type SupernovaEvent,
+} from '../shared/engine.mjs';
+import {
+  getWebSocketUrl,
+  type MultiplayerMode,
+  type RemotePlayer,
+  type ServerMessage,
+} from './game/multiplayer';
+import {
+  loadBestScore,
+  loadMuted,
+  loadPlayerName,
+  saveBestScore,
+  saveMuted,
+  savePlayerName,
+} from './game/storage';
+import { playMergeSound, playMoveSound, playSupernovaSound } from './game/sound';
+import { resolvePointerTarget } from './game/placementSnap';
+import { BoardView, type CursorPos } from './components/BoardView';
+import { TileView } from './components/TileView';
+import { MultiplayerModal } from './components/MultiplayerModal';
+import { RulesModal } from './components/RulesModal';
+
+type ActiveMode = 'solo' | 'coop-local' | 'coop-online' | 'comp-online';
+
+interface FxState {
+  mergedCells: CellCoord[];
+  mergingTiles: MergingTile[];
+  placedCells: PlacedCell[];
+  explosions: SupernovaEvent[];
+  moveSeq: number;
+  lastBanner: string | null;
+}
+
+const EMPTY_FX: FxState = {
+  mergedCells: [],
+  mergingTiles: [],
+  placedCells: [],
+  explosions: [],
+  moveSeq: 0,
+  lastBanner: null,
+};
+
+function CursorPiecePreview({ piece, compact = false }: { piece: CursorPiece; compact?: boolean }) {
+  if (piece.kind === 'single') {
+    return (
+      <div className={`piece-cluster piece-single ${compact ? 'piece-compact' : ''}`}>
+        <div className="piece-mini-cell">
+          <TileView value={piece.values[0]} />
+        </div>
+      </div>
+    );
+  }
+
+  const ori = ((piece.orientation % 4) + 4) % 4;
+  const isVertical = ori === 1 || ori === 3;
+  const ordered = ori === 2 || ori === 3 ? [piece.values[1], piece.values[0]] : [piece.values[0], piece.values[1]];
+
+  return (
+    <div
+      className={`piece-cluster piece-double ${isVertical ? 'piece-vertical' : 'piece-horizontal'} ${
+        compact ? 'piece-compact' : ''
+      }`}
+    >
+      <div className="piece-mini-cell">
+        <TileView value={ordered[0]} />
+      </div>
+      <div className="piece-mini-cell">
+        <TileView value={ordered[1]} />
+      </div>
+    </div>
+  );
+}
+
+export const App: React.FC = () => {
+  const [activeMode, setActiveMode] = useState<ActiveMode>('solo');
+  const [gameState, setGameState] = useState<GameState>(() => createInitialState());
+  const [cursorPos, setCursorPos] = useState<CursorPos | null>(null);
+  const [dragOverlay, setDragOverlay] = useState<{ x: number; y: number } | null>(null);
+  const [bestScore, setBestScore] = useState<number>(() => loadBestScore());
+  const [beatRecordThisRun, setBeatRecordThisRun] = useState(false);
+  const [fx, setFx] = useState<FxState>(EMPTY_FX);
+  const [muted, setMuted] = useState<boolean>(() => loadMuted());
+  const [rulesOpen, setRulesOpen] = useState(false);
+
+  // Local Co-op state
+  const [localTurn, setLocalTurn] = useState<0 | 1>(0);
+
+  // Online Multiplayer state
+  const [mpModalOpen, setMpModalOpen] = useState(false);
+  const [mpModalMode, setMpModalMode] = useState<MultiplayerMode>('coop');
+  const [playerName, setPlayerName] = useState<string>(() => loadPlayerName() || 'Astronauta');
+  const [initialJoinCode, setInitialJoinCode] = useState('');
+  const [roomCode, setRoomCode] = useState<string | null>(null);
+  const [mySlot, setMySlot] = useState<number>(0);
+  const [remotePlayers, setRemotePlayers] = useState<RemotePlayer[]>([]);
+  const [onlineTurn, setOnlineTurn] = useState<number>(0);
+  const [waitingForPeer, setWaitingForPeer] = useState(false);
+  const [connecting, setConnecting] = useState(false);
+  const [mpError, setMpError] = useState<string | null>(null);
+  const [peerNotice, setPeerNotice] = useState<string | null>(null);
+
+  const wsRef = useRef<WebSocket | null>(null);
+  const fxTimerRef = useRef<number | null>(null);
+  const boardGridRef = useRef<HTMLDivElement | null>(null);
+  const lastWheelRef = useRef<number>(0);
+  const mutedRef = useRef(muted);
+  mutedRef.current = muted;
+
+  const updateBestIfNeeded = useCallback((score: number) => {
+    setBestScore((prev) => {
+      if (score > prev) {
+        setBeatRecordThisRun(true);
+        return saveBestScore(score);
+      }
+      return prev;
+    });
+  }, []);
+
+  const triggerFx = useCallback(
+    (
+      mergedCells: CellCoord[],
+      mergingTiles: MergingTile[],
+      placedCells: PlacedCell[],
+      explosions: SupernovaEvent[],
+      pointsGained: number,
+      starsCreated: number,
+      chainCount: number,
+    ) => {
+      let banner: string | null = null;
+      if (explosions.length > 0) {
+        const totalExp = explosions.reduce((acc, e) => acc + e.points, 0);
+        banner = `SUPERNOVA 3×3! +${totalExp} pts`;
+        playSupernovaSound(mutedRef.current);
+      } else if (starsCreated > 0) {
+        banner = `★ Estrela formada! +${pointsGained} pts`;
+        playMergeSound(7, mutedRef.current);
+      } else if (chainCount >= 2) {
+        banner = `Combo ×${chainCount}! +${pointsGained} pts`;
+        const maxVal = Math.max(...mergedCells.map((m) => m.value), 2);
+        playMergeSound(maxVal, mutedRef.current);
+      } else if (mergedCells.length > 0) {
+        const maxVal = Math.max(...mergedCells.map((m) => m.value));
+        playMergeSound(maxVal, mutedRef.current);
+      } else {
+        playMoveSound(mutedRef.current);
+      }
+
+      setFx((prev) => ({
+        mergedCells,
+        mergingTiles,
+        placedCells,
+        explosions,
+        moveSeq: prev.moveSeq + 1,
+        lastBanner: banner,
+      }));
+
+      if (fxTimerRef.current !== null) {
+        window.clearTimeout(fxTimerRef.current);
+      }
+      if (explosions.length > 0 || mergingTiles.length > 0 || mergedCells.length > 0 || banner) {
+        const extraChainMs = Math.max(0, chainCount - 1) * 220;
+        const duration = explosions.length > 0 ? 1150 + extraChainMs : 860 + extraChainMs;
+        fxTimerRef.current = window.setTimeout(() => {
+          setFx((prev) => ({
+            ...prev,
+            explosions: [],
+            mergingTiles: [],
+            mergedCells: [],
+            lastBanner: null,
+          }));
+        }, duration);
+      }
+    },
+    [],
+  );
+
+  const closeSocket = useCallback(() => {
+    if (wsRef.current) {
+      try {
+        if (wsRef.current.readyState === WebSocket.OPEN) {
+          wsRef.current.send(JSON.stringify({ type: 'leave_room' }));
+        }
+        wsRef.current.close();
+      } catch {
+        // Ignore close errors
+      }
+      wsRef.current = null;
+    }
+    setRoomCode(null);
+    setWaitingForPeer(false);
+    setConnecting(false);
+    setRemotePlayers([]);
+    setPeerNotice(null);
+  }, []);
+
+  const ensureSocket = useCallback(
+    (onOpenSend: () => void) => {
+      setMpError(null);
+      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+        onOpenSend();
+        return;
+      }
+
+      if (wsRef.current) {
+        try {
+          wsRef.current.close();
+        } catch {
+          // Ignore
+        }
+      }
+
+      setConnecting(true);
+      const ws = new WebSocket(getWebSocketUrl());
+      wsRef.current = ws;
+
+      ws.onopen = () => {
+        setConnecting(false);
+        onOpenSend();
+      };
+
+      ws.onerror = () => {
+        setConnecting(false);
+        setMpError('Não foi possível conectar ao servidor multiplayer.');
+      };
+
+      ws.onclose = () => {
+        setConnecting(false);
+      };
+
+      ws.onmessage = (event) => {
+        let msg: ServerMessage;
+        try {
+          msg = JSON.parse(String(event.data));
+        } catch {
+          return;
+        }
+
+        if (msg.type === 'error') {
+          setMpError(msg.message);
+          return;
+        }
+
+        if (msg.type === 'room_created') {
+          setRoomCode(msg.code);
+          setMySlot(msg.slot);
+          setRemotePlayers(msg.players);
+          setWaitingForPeer(true);
+          setMpError(null);
+          return;
+        }
+
+        if (msg.type === 'game_start') {
+          setRoomCode(msg.code);
+          setMySlot(msg.slot);
+          setRemotePlayers(msg.players);
+          setWaitingForPeer(false);
+          setMpModalOpen(false);
+          setMpError(null);
+          setPeerNotice(null);
+          setBeatRecordThisRun(false);
+          setCursorPos(null);
+          setFx(EMPTY_FX);
+
+          if (msg.mode === 'coop' && msg.gameState) {
+            setActiveMode('coop-online');
+            setGameState(msg.gameState);
+            setOnlineTurn(msg.turnIndex);
+          } else {
+            setActiveMode('comp-online');
+            setGameState(createInitialState());
+          }
+          return;
+        }
+
+        if (msg.type === 'coop_state') {
+          setGameState(msg.gameState);
+          setOnlineTurn(msg.turnIndex);
+          updateBestIfNeeded(msg.gameState.score);
+          const lm = msg.lastMove;
+          triggerFx(
+            lm.mergedCells,
+            lm.mergingTiles ?? [],
+            lm.placedCells ?? [],
+            lm.explosions,
+            lm.pointsGained,
+            lm.starsCreated,
+            lm.chainCount ?? 0,
+          );
+          return;
+        }
+
+        if (msg.type === 'comp_state') {
+          setRemotePlayers(msg.players);
+          return;
+        }
+
+        if (msg.type === 'peer_left') {
+          setRemotePlayers(msg.players);
+          setPeerNotice(`${msg.name} saiu da sala.`);
+        }
+      };
+    },
+    [triggerFx, updateBestIfNeeded],
+  );
+
+  // Check URL invite params on first load (?room=XXXX&mode=coop|comp)
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const roomParam = params.get('room');
+    const modeParam = params.get('mode');
+    if (roomParam) {
+      setInitialJoinCode(roomParam.toUpperCase());
+      setMpModalMode(modeParam === 'comp' ? 'comp' : 'coop');
+      setMpModalOpen(true);
+    }
+    return () => {
+      if (fxTimerRef.current !== null) {
+        window.clearTimeout(fxTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleRotate = useCallback(
+    (delta = 1) => {
+      if (mpModalOpen || rulesOpen || gameState.gameOver) return;
+      if (activeMode === 'coop-online' && (onlineTurn !== mySlot || peerNotice)) return;
+      if (gameState.currentPiece.kind !== 'double') return;
+
+      setGameState((prev) => ({
+        ...prev,
+        currentPiece: rotatePiece(prev.currentPiece, delta),
+      }));
+      playMoveSound(mutedRef.current);
+    },
+    [activeMode, gameState.currentPiece.kind, gameState.gameOver, mpModalOpen, mySlot, onlineTurn, peerNotice, rulesOpen],
+  );
+
+  const handlePlace = useCallback(
+    (row: number, col: number) => {
+      if (mpModalOpen || rulesOpen) return;
+
+      if (activeMode === 'coop-online') {
+        if (gameState.gameOver || onlineTurn !== mySlot || peerNotice) return;
+        if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+          wsRef.current.send(
+            JSON.stringify({
+              type: 'coop_place',
+              row,
+              col,
+              orientation: gameState.currentPiece.orientation,
+            }),
+          );
+        }
+        return;
+      }
+
+      if (gameState.gameOver) return;
+
+      const result = placeTile(gameState, row, col);
+      if (!result.placed) return;
+
+      setGameState(result.state);
+      updateBestIfNeeded(result.state.score);
+      triggerFx(
+        result.mergedCells,
+        result.mergingTiles,
+        result.placedCells,
+        result.explosions,
+        result.pointsGained,
+        result.starsCreated,
+        result.chainCount,
+      );
+
+      if (activeMode === 'coop-local') {
+        setLocalTurn((prev) => (prev === 0 ? 1 : 0));
+      }
+
+      if (activeMode === 'comp-online' && wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+        const lastEvent =
+          result.explosions.length > 0
+            ? `Supernova +${result.explosionPoints}`
+            : result.starsCreated > 0
+              ? 'Formou ★!'
+              : result.chainCount >= 2
+                ? `Combo ×${result.chainCount}!`
+                : null;
+
+        wsRef.current.send(
+          JSON.stringify({
+            type: 'comp_progress',
+            score: result.state.score,
+            supernovas: result.state.supernovas,
+            moves: result.state.moves,
+            gameOver: result.state.gameOver,
+            lastEvent,
+          }),
+        );
+      }
+    },
+    [
+      activeMode,
+      gameState,
+      mpModalOpen,
+      mySlot,
+      onlineTurn,
+      peerNotice,
+      rulesOpen,
+      triggerFx,
+      updateBestIfNeeded,
+    ],
+  );
+
+  // Keyboard cursor navigation (Arrow keys / WASD) + Enter/Space to fix piece
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (mpModalOpen || rulesOpen) return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+
+      let dr = 0;
+      let dc = 0;
+      if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') dr = -1;
+      else if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') dr = 1;
+      else if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') dc = -1;
+      else if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') dc = 1;
+
+      if (dr !== 0 || dc !== 0) {
+        e.preventDefault();
+        setCursorPos((prev) => {
+          const base = prev ?? { row: 2, col: 2 };
+          return {
+            row: (base.row + dr + GRID_SIZE) % GRID_SIZE,
+            col: (base.col + dc + GRID_SIZE) % GRID_SIZE,
+          };
+        });
+        return;
+      }
+
+      if (e.key === 'r' || e.key === 'R') {
+        e.preventDefault();
+        handleRotate();
+        return;
+      }
+
+      if ((e.key === 'Enter' || e.key === ' ') && cursorPos) {
+        e.preventDefault();
+        handlePlace(cursorPos.row, cursorPos.col);
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [cursorPos, handlePlace, handleRotate, mpModalOpen, rulesOpen]);
+
+  // Mouse wheel rotation for double pieces (scroll down = clockwise, scroll up = counter-clockwise)
+  useEffect(() => {
+    const onWheel = (e: WheelEvent) => {
+      if (mpModalOpen || rulesOpen) return;
+      if (gameState.currentPiece.kind !== 'double' || gameState.gameOver) return;
+      if (activeMode === 'coop-online' && (onlineTurn !== mySlot || peerNotice)) return;
+      if (Math.abs(e.deltaY) < 4) return;
+
+      e.preventDefault();
+      const now = performance.now();
+      if (now - lastWheelRef.current < 85) return;
+      lastWheelRef.current = now;
+
+      handleRotate(e.deltaY > 0 ? 1 : -1);
+    };
+
+    window.addEventListener('wheel', onWheel, { passive: false });
+    return () => window.removeEventListener('wheel', onWheel);
+  }, [
+    activeMode,
+    gameState.currentPiece.kind,
+    gameState.gameOver,
+    handleRotate,
+    mpModalOpen,
+    mySlot,
+    onlineTurn,
+    peerNotice,
+    rulesOpen,
+  ]);
+
+  const startSolo = () => {
+    closeSocket();
+    setActiveMode('solo');
+    setGameState(createInitialState());
+    setBeatRecordThisRun(false);
+    setCursorPos(null);
+    setFx(EMPTY_FX);
+  };
+
+  const openMultiplayerModal = (mode: MultiplayerMode) => {
+    setMpModalMode(mode);
+    setMpError(null);
+    setMpModalOpen(true);
+  };
+
+  const handleNameChange = (name: string) => {
+    setPlayerName(name);
+    savePlayerName(name);
+  };
+
+  const handleCreateRoom = (mode: MultiplayerMode) => {
+    const cleanName = playerName.trim() || 'Astronauta 1';
+    savePlayerName(cleanName);
+    ensureSocket(() => {
+      wsRef.current?.send(
+        JSON.stringify({
+          type: 'create_room',
+          mode,
+          name: cleanName,
+        }),
+      );
+    });
+  };
+
+  const handleJoinRoom = (code: string) => {
+    const cleanName = playerName.trim() || 'Astronauta 2';
+    savePlayerName(cleanName);
+    ensureSocket(() => {
+      wsRef.current?.send(
+        JSON.stringify({
+          type: 'join_room',
+          code,
+          name: cleanName,
+        }),
+      );
+    });
+  };
+
+  const handleStartLocalCoop = () => {
+    closeSocket();
+    setMpModalOpen(false);
+    setActiveMode('coop-local');
+    setLocalTurn(0);
+    setGameState(createInitialState());
+    setBeatRecordThisRun(false);
+    setCursorPos(null);
+    setFx(EMPTY_FX);
+  };
+
+  const handleRestart = () => {
+    if (activeMode === 'coop-online' || activeMode === 'comp-online') {
+      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN && !peerNotice) {
+        wsRef.current.send(JSON.stringify({ type: 'rematch' }));
+      } else {
+        startSolo();
+      }
+      return;
+    }
+
+    setGameState(createInitialState());
+    setBeatRecordThisRun(false);
+    setCursorPos(null);
+    setFx(EMPTY_FX);
+    if (activeMode === 'coop-local') {
+      setLocalTurn(0);
+    }
+  };
+
+  const toggleMute = () => {
+    setMuted((prev) => {
+      const next = !prev;
+      saveMuted(next);
+      return next;
+    });
+  };
+
+  const myPlayer = remotePlayers.find((p) => p.slot === mySlot);
+  const opponent = remotePlayers.find((p) => p.slot !== mySlot);
+  const currentOnlinePlayer = remotePlayers.find((p) => p.slot === onlineTurn);
+
+  const isMyCoopTurn = activeMode !== 'coop-online' || onlineTurn === mySlot;
+  const boardDisabled =
+    gameState.gameOver ||
+    (activeMode === 'coop-online' && (!isMyCoopTurn || Boolean(peerNotice)));
+
+  const handleCursorPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLButtonElement>) => {
+      if (boardDisabled) return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+
+      const startX = e.clientX;
+      const startY = e.clientY;
+      const isTouch = e.pointerType === 'touch';
+      const piece = gameState.currentPiece;
+      const board = gameState.board;
+      let dragged = false;
+      let lastValidAnchor: CursorPos | null = null;
+
+      const snapAt = (clientX: number, clientY: number) => {
+        const gridEl = boardGridRef.current;
+        if (!gridEl) return null;
+        const targetY = isTouch ? clientY - 52 : clientY;
+        return resolvePointerTarget(gridEl.getBoundingClientRect(), clientX, targetY, piece, board);
+      };
+
+      const onMove = (ev: PointerEvent) => {
+        const dist = Math.hypot(ev.clientX - startX, ev.clientY - startY);
+        if (!dragged && dist >= 10) {
+          dragged = true;
+        }
+        if (dragged) {
+          const targetY = isTouch ? ev.clientY - 52 : ev.clientY;
+          setDragOverlay({ x: ev.clientX, y: targetY });
+          const snap = snapAt(ev.clientX, ev.clientY);
+          setCursorPos(snap ? snap.anchor : null);
+          lastValidAnchor = snap?.valid ? snap.anchor : null;
+        }
+      };
+
+      const cleanup = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onCancel);
+      };
+
+      const onUp = (ev: PointerEvent) => {
+        cleanup();
+        if (dragged) {
+          setDragOverlay(null);
+          const snap = snapAt(ev.clientX, ev.clientY);
+          const dropAnchor = snap?.valid ? snap.anchor : lastValidAnchor;
+          setCursorPos(null);
+          if (dropAnchor) {
+            handlePlace(dropAnchor.row, dropAnchor.col);
+          }
+        } else {
+          handleRotate();
+        }
+      };
+
+      const onCancel = () => {
+        cleanup();
+        setDragOverlay(null);
+        setCursorPos(null);
+      };
+
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onCancel);
+    },
+    [boardDisabled, gameState.board, gameState.currentPiece, handlePlace, handleRotate],
+  );
+
+  const waitingMessage =
+    activeMode === 'coop-online' && !isMyCoopTurn && !gameState.gameOver && !peerNotice
+      ? `Vez de ${currentOnlinePlayer?.name || 'Oponente'}...`
+      : null;
+
+  const compBothFinished =
+    activeMode === 'comp-online' && gameState.gameOver && Boolean(opponent?.gameOver);
+  const compDiff = opponent ? gameState.score - opponent.score : 0;
+
+  const isDouble = gameState.currentPiece.kind === 'double';
+
+  let overlayNode: React.ReactNode = null;
+  if (peerNotice) {
+    overlayNode = (
+      <div className="board-overlay">
+        <div className="overlay-card">
+          <h3>Conexão encerrada</h3>
+          <p>{peerNotice}</p>
+          <button type="button" className="primary-btn" onClick={startSolo}>
+            Voltar ao modo Solo
+          </button>
+        </div>
+      </div>
+    );
+  } else if (gameState.gameOver) {
+    overlayNode = (
+      <div className="board-overlay">
+        <div className="overlay-card">
+          {activeMode === 'comp-online' && opponent ? (
+            <>
+              <h3>
+                {compBothFinished
+                  ? compDiff > 0
+                    ? 'Vitória Cósmica! 🏆'
+                    : compDiff < 0
+                      ? 'Derrota Estelar'
+                      : 'Empate Cósmico!'
+                  : 'Tabuleiro cheio!'}
+              </h3>
+              <p className="overlay-sub">
+                {compBothFinished
+                  ? `${myPlayer?.name || 'Você'}: ${gameState.score} × ${opponent.name}: ${opponent.score}`
+                  : `Você fez ${gameState.score} pts. Aguardando ${opponent.name} terminar (${opponent.score} pts)...`}
+              </p>
+            </>
+          ) : (
+            <>
+              <h3>Fim de Jogo</h3>
+              <p className="overlay-sub">
+                Pontuação final: <strong>{gameState.score}</strong>
+              </p>
+            </>
+          )}
+
+          {beatRecordThisRun && <div className="record-badge">★ Novo Recorde Pessoal!</div>}
+
+          <div className="overlay-actions">
+            <button type="button" className="primary-btn" onClick={handleRestart}>
+              {activeMode === 'coop-online' || activeMode === 'comp-online'
+                ? 'Revanche'
+                : 'Jogar novamente'}
+            </button>
+            {(activeMode === 'coop-online' || activeMode === 'comp-online') && (
+              <button type="button" className="secondary-btn" onClick={startSolo}>
+                Sair da sala
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="app-shell">
+      <div className="starfield" aria-hidden="true" />
+
+      <main className="game-column">
+        <header className="top-bar">
+          <div className="top-bar-row">
+            <h1 className="brand-title">ASTROTUXA</h1>
+            <div className="top-actions">
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={toggleMute}
+                aria-label={muted ? 'Ativar som' : 'Silenciar som'}
+                title={muted ? 'Ativar som' : 'Silenciar som'}
+              >
+                {muted ? '🔇' : '🔊'}
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => setRulesOpen(true)}
+                aria-label="Como jogar"
+                title="Como jogar"
+              >
+                ?
+              </button>
+            </div>
+          </div>
+
+          <div className="score-strip">
+            <div className="score-box">
+              <span className="score-label">PONTOS</span>
+              <span className="score-value">{gameState.score}</span>
+            </div>
+            <div className="score-box score-best">
+              <span className="score-label">RECORDE</span>
+              <span className="score-value">{bestScore}</span>
+            </div>
+          </div>
+        </header>
+
+        <nav className="mode-tabs" aria-label="Modos de jogo">
+          <button
+            type="button"
+            className={`mode-tab ${activeMode === 'solo' ? 'is-active' : ''}`}
+            onClick={startSolo}
+          >
+            Solo
+          </button>
+          <button
+            type="button"
+            className={`mode-tab ${
+              activeMode === 'coop-local' || activeMode === 'coop-online' ? 'is-active' : ''
+            }`}
+            onClick={() => openMultiplayerModal('coop')}
+          >
+            Colaborativo
+          </button>
+          <button
+            type="button"
+            className={`mode-tab ${activeMode === 'comp-online' ? 'is-active' : ''}`}
+            onClick={() => openMultiplayerModal('comp')}
+          >
+            Competitivo
+          </button>
+        </nav>
+
+        {/* Mode Status Strip */}
+        {activeMode === 'coop-local' && (
+          <section className="status-strip coop-strip" aria-live="polite">
+            <div className={`turn-chip ${localTurn === 0 ? 'is-turn' : ''}`}>
+              <span className="dot dot-p1" />
+              Jogador 1 {localTurn === 0 ? '• Sua vez' : ''}
+            </div>
+            <div className={`turn-chip ${localTurn === 1 ? 'is-turn' : ''}`}>
+              <span className="dot dot-p2" />
+              Jogador 2 {localTurn === 1 ? '• Sua vez' : ''}
+            </div>
+          </section>
+        )}
+
+        {activeMode === 'coop-online' && (
+          <section className="status-strip coop-strip" aria-live="polite">
+            <div className={`turn-chip ${isMyCoopTurn ? 'is-turn' : ''}`}>
+              <span className="dot dot-p1" />
+              {isMyCoopTurn
+                ? `Sua vez (${myPlayer?.name || 'Você'})`
+                : `Vez de ${currentOnlinePlayer?.name || 'Oponente'}`}
+            </div>
+            {roomCode && <span className="room-pill">Sala {roomCode}</span>}
+          </section>
+        )}
+
+        {activeMode === 'comp-online' && opponent && (
+          <section className="status-strip comp-strip" aria-live="polite">
+            <div className="comp-player">
+              <span className="comp-name">{myPlayer?.name || 'Você'}</span>
+              <span className="comp-score">{gameState.score}</span>
+            </div>
+            <div className="comp-vs">
+              <span
+                className={`diff-badge ${
+                  compDiff > 0 ? 'diff-pos' : compDiff < 0 ? 'diff-neg' : ''
+                }`}
+              >
+                {compDiff > 0 ? `+${compDiff}` : compDiff === 0 ? 'EMPATE' : compDiff}
+              </span>
+              {roomCode && <span className="comp-room">Sala {roomCode}</span>}
+            </div>
+            <div className="comp-player comp-opponent">
+              <span className="comp-name">
+                {opponent.name} {opponent.gameOver ? '🏁' : ''}
+              </span>
+              <span className="comp-score">{opponent.score}</span>
+              {opponent.lastEvent && <span className="comp-event">{opponent.lastEvent}</span>}
+            </div>
+          </section>
+        )}
+
+        {fx.lastBanner && (
+          <div className="banner-slot" aria-live="polite">
+            <div className="cosmic-banner">{fx.lastBanner}</div>
+          </div>
+        )}
+
+        <BoardView
+          board={gameState.board}
+          boardGridRef={boardGridRef}
+          currentPiece={gameState.currentPiece}
+          cursorPos={cursorPos}
+          mergedCells={fx.mergedCells}
+          mergingTiles={fx.mergingTiles}
+          placedCells={fx.placedCells}
+          explosions={fx.explosions}
+          moveSeq={fx.moveSeq}
+          disabled={boardDisabled}
+          waitingMessage={waitingMessage}
+          onHoverCell={setCursorPos}
+          onPlace={handlePlace}
+          overlay={overlayNode}
+        />
+
+        {/* Bottom Cursor Dock (minimalist, larger piece stage, tap to rotate or drag to grid) */}
+        <section className="cursor-dock cursor-dock-bottom" aria-label="Peça no cursor">
+          <button
+            type="button"
+            className={`cursor-rotate-btn is-draggable ${isDouble ? 'is-rotatable' : ''} ${
+              dragOverlay ? 'is-dragging' : ''
+            }`}
+            onPointerDown={handleCursorPointerDown}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                handleRotate();
+              }
+            }}
+            disabled={boardDisabled}
+            aria-label={
+              isDouble
+                ? 'Girar ou arrastar peça dupla do cursor'
+                : 'Arrastar peça do cursor para o tabuleiro'
+            }
+          >
+            <div className="cursor-piece-stage" key={`cur-${gameState.moves}`}>
+              <CursorPiecePreview piece={gameState.currentPiece} />
+              {isDouble && <span className="rotate-badge" aria-hidden="true">↻</span>}
+            </div>
+          </button>
+
+          <div className="cursor-next-group">
+            <span className="cursor-tag">PRÓXIMA</span>
+            <div className="cursor-next-stage">
+              <CursorPiecePreview piece={gameState.nextPiece} compact />
+            </div>
+          </div>
+        </section>
+
+        <footer className="action-bar">
+          <div className="stats-inline">
+            <span>Jogadas: <strong>{gameState.moves}</strong></span>
+            <span>Supernovas: <strong>{gameState.supernovas}</strong></span>
+          </div>
+
+          <div className="action-buttons">
+            <button type="button" className="secondary-btn" onClick={handleRestart}>
+              {activeMode === 'coop-online' || activeMode === 'comp-online'
+                ? 'Revanche'
+                : 'Novo Jogo'}
+            </button>
+            {(activeMode === 'coop-online' || activeMode === 'comp-online') && (
+              <button type="button" className="ghost-btn" onClick={startSolo}>
+                Sair
+              </button>
+            )}
+          </div>
+        </footer>
+      </main>
+
+      <MultiplayerModal
+        open={mpModalOpen}
+        mode={mpModalMode}
+        playerName={playerName}
+        initialJoinCode={initialJoinCode}
+        roomCode={roomCode}
+        waitingForPeer={waitingForPeer}
+        error={mpError}
+        connecting={connecting}
+        onChangeName={handleNameChange}
+        onCreateRoom={handleCreateRoom}
+        onJoinRoom={handleJoinRoom}
+        onStartLocalCoop={handleStartLocalCoop}
+        onCancelRoom={closeSocket}
+        onClose={() => {
+          setMpModalOpen(false);
+          if (waitingForPeer) closeSocket();
+        }}
+      />
+
+      <RulesModal open={rulesOpen} onClose={() => setRulesOpen(false)} />
+
+      {dragOverlay && (
+        <div
+          className="drag-floating-piece"
+          style={{
+            transform: `translate3d(${dragOverlay.x}px, ${dragOverlay.y}px, 0) translate(-50%, -50%)`,
+          }}
+          aria-hidden="true"
+        >
+          <CursorPiecePreview piece={gameState.currentPiece} />
+        </div>
+      )}
+    </div>
+  );
+};

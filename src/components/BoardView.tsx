@@ -1,0 +1,377 @@
+import React, { useMemo, useRef } from 'react';
+import {
+  GRID_SIZE,
+  MIN_ALIGN_COUNT,
+  cloneBoard,
+  findAlignedLineCells,
+  resolvePlacementCells,
+  type Board,
+  type CellCoord,
+  type CursorPiece,
+  type MergingTile,
+  type PlacedCell,
+  type SupernovaEvent,
+} from '../../shared/engine.mjs';
+import { TileView } from './TileView';
+import { resolvePointerTarget } from '../game/placementSnap';
+
+export interface CursorPos {
+  row: number;
+  col: number;
+}
+
+interface BoardViewProps {
+  board: Board;
+  boardGridRef?: React.RefObject<HTMLDivElement | null>;
+  currentPiece: CursorPiece;
+  cursorPos: CursorPos | null;
+  mergedCells: CellCoord[];
+  mergingTiles: MergingTile[];
+  placedCells: PlacedCell[];
+  explosions: SupernovaEvent[];
+  moveSeq: number;
+  disabled?: boolean;
+  waitingMessage?: string | null;
+  onHoverCell: (pos: CursorPos | null) => void;
+  onPlace: (row: number, col: number) => void;
+  overlay?: React.ReactNode;
+}
+
+export const BoardView: React.FC<BoardViewProps> = ({
+  board,
+  boardGridRef,
+  currentPiece,
+  cursorPos,
+  mergedCells,
+  mergingTiles,
+  placedCells,
+  explosions,
+  moveSeq,
+  disabled = false,
+  waitingMessage = null,
+  onHoverCell,
+  onPlace,
+  overlay,
+}) => {
+  const internalGridRef = useRef<HTMLDivElement | null>(null);
+  const gridRef = boardGridRef ?? internalGridRef;
+  const touchSnapRef = useRef<{ row: number; col: number } | null>(null);
+  const suppressClickRef = useRef(false);
+
+  const mergedMap = new Map<string, CellCoord>();
+  for (const m of mergedCells) {
+    mergedMap.set(`${m.row},${m.col}`, m);
+  }
+
+  const placedIdSet = new Set(placedCells.map((p) => p.id));
+
+  const blastSet = new Set<string>();
+  const centerPoints = new Map<string, number>();
+
+  for (const exp of explosions) {
+    centerPoints.set(`${exp.row},${exp.col}`, exp.points);
+    for (const c of exp.cells) {
+      blastSet.add(`${c.row},${c.col}`);
+    }
+  }
+
+  // Resolve 1 or 2 preview cells for the current single/double cursor piece.
+  const previewCells = useMemo(() => {
+    if (disabled || !cursorPos) return null;
+    const resolved = resolvePlacementCells(currentPiece, cursorPos.row, cursorPos.col);
+    if (!resolved) return null;
+    const allEmpty = resolved.every((c) => board[c.row][c.col] === null);
+    return { cells: resolved, valid: allEmpty };
+  }, [board, currentPiece, cursorPos, disabled]);
+
+  const previewKeySet = new Set(
+    previewCells?.valid ? previewCells.cells.map((c) => `${c.row},${c.col}`) : [],
+  );
+
+  // Preview which cells would align in 3+ if currentPiece is fixed at cursorPos.
+  const alignHintSet = useMemo(() => {
+    const set = new Set<string>();
+    if (!previewCells || !previewCells.valid) return set;
+    const tempBoard = cloneBoard(board);
+    for (const c of previewCells.cells) {
+      tempBoard[c.row][c.col] = { id: -1, value: c.value };
+    }
+    for (const c of previewCells.cells) {
+      const aligned = findAlignedLineCells(tempBoard, c.row, c.col, c.value);
+      if (aligned.length >= MIN_ALIGN_COUNT) {
+        for (const p of aligned) {
+          set.add(`${p.row},${p.col}`);
+        }
+      }
+    }
+    return set;
+  }, [board, previewCells]);
+
+  // Collect active tiles with coordinates for GPU-accelerated positioning.
+  const activeTiles: { id: number; value: number; row: number; col: number }[] = [];
+  for (let r = 0; r < GRID_SIZE; r++) {
+    for (let c = 0; c < GRID_SIZE; c++) {
+      const tile = board[r][c];
+      if (tile) {
+        activeTiles.push({ id: tile.id, value: tile.value, row: r, col: c });
+      }
+    }
+  }
+  activeTiles.sort((a, b) => a.id - b.id);
+
+  const resolveAtPoint = (clientX: number, clientY: number) => {
+    const gridEl = gridRef.current;
+    if (!gridEl) return null;
+    return resolvePointerTarget(gridEl.getBoundingClientRect(), clientX, clientY, currentPiece, board);
+  };
+
+  const handleTouchStart = (e: React.TouchEvent) => {
+    if (disabled || e.touches.length !== 1) return;
+    const t = e.touches[0];
+    const snap = resolveAtPoint(t.clientX, t.clientY);
+    if (snap) {
+      onHoverCell(snap.anchor);
+      touchSnapRef.current = snap.valid ? snap.anchor : null;
+    } else {
+      onHoverCell(null);
+      touchSnapRef.current = null;
+    }
+  };
+
+  const handleTouchMove = (e: React.TouchEvent) => {
+    if (disabled || e.touches.length !== 1) return;
+    const t = e.touches[0];
+    const snap = resolveAtPoint(t.clientX, t.clientY);
+    if (snap) {
+      onHoverCell(snap.anchor);
+      touchSnapRef.current = snap.valid ? snap.anchor : null;
+    } else {
+      onHoverCell(null);
+      touchSnapRef.current = null;
+    }
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent) => {
+    if (disabled) {
+      touchSnapRef.current = null;
+      return;
+    }
+    const target = touchSnapRef.current;
+    touchSnapRef.current = null;
+    onHoverCell(null);
+    if (target) {
+      suppressClickRef.current = true;
+      e.preventDefault();
+      onPlace(target.row, target.col);
+      window.setTimeout(() => {
+        suppressClickRef.current = false;
+      }, 300);
+    }
+  };
+
+  const handleMouseMove = (e: React.MouseEvent) => {
+    if (disabled) return;
+    const snap = resolveAtPoint(e.clientX, e.clientY);
+    onHoverCell(snap ? snap.anchor : null);
+  };
+
+  const handleBoardClick = (e: React.MouseEvent) => {
+    if (disabled || suppressClickRef.current) return;
+    const snap = resolveAtPoint(e.clientX, e.clientY);
+    if (snap && snap.valid) {
+      onPlace(snap.anchor.row, snap.anchor.col);
+    }
+  };
+
+  return (
+    <div
+      className={`board-shell ${explosions.length > 0 ? 'board-shake' : ''} ${disabled ? 'board-locked' : ''}`}
+      onTouchStart={handleTouchStart}
+      onTouchMove={handleTouchMove}
+      onTouchEnd={handleTouchEnd}
+      onMouseMove={handleMouseMove}
+      onMouseLeave={() => onHoverCell(null)}
+      onClick={handleBoardClick}
+      role="grid"
+      aria-label="Tabuleiro 6 por 6 do AstroTuxa"
+    >
+      <div className="board-stage">
+        {/* Static 6x6 interactive cell slots */}
+        <div
+          ref={gridRef}
+          className="board-grid"
+          style={{ gridTemplateColumns: `repeat(${GRID_SIZE}, 1fr)` }}
+        >
+          {Array.from({ length: GRID_SIZE * GRID_SIZE }, (_, idx) => {
+            const r = Math.floor(idx / GRID_SIZE);
+            const c = idx % GRID_SIZE;
+            const key = `${r},${c}`;
+            const isEmpty = board[r][c] === null;
+            const isCursor = previewKeySet.has(key);
+            const isAlignHint = alignHintSet.has(key);
+            const isBlast = blastSet.has(key);
+            const burstPts = centerPoints.get(key);
+
+            const cellClasses = [
+              'board-cell',
+              isEmpty && !disabled ? 'board-cell-empty' : '',
+              isCursor ? 'board-cell-cursor' : '',
+              isAlignHint ? 'board-cell-align-hint' : '',
+            ]
+              .filter(Boolean)
+              .join(' ');
+
+            return (
+              <div
+                className={cellClasses}
+                key={key}
+                data-row={r}
+                data-col={c}
+                role="gridcell"
+                aria-label={`Linha ${r + 1}, coluna ${c + 1}${isEmpty ? ' vazia' : ''}`}
+              >
+                {isBlast && <div className="blast-cell" key={`blast-${moveSeq}-${key}`} />}
+                {burstPts !== undefined && (
+                  <div className="supernova-popup" key={`pop-${moveSeq}-${key}`}>
+                    +{burstPts} ★
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        {/* GPU-accelerated tile, cursor preview, fusion & supernova layer */}
+        <div className="tile-layer">
+          {/* Ghost cursor preview (1 or 2 tiles; red tint when blocked) */}
+          {previewCells &&
+            previewCells.cells.map((pc, i) => (
+              <div
+                key={`preview-${i}`}
+                className={`tile-slot tile-cursor-preview ${
+                  !previewCells.valid
+                    ? 'tile-cursor-invalid'
+                    : alignHintSet.size >= MIN_ALIGN_COUNT
+                      ? 'tile-cursor-ready'
+                      : ''
+                }`}
+                style={
+                  {
+                    '--row': pc.row,
+                    '--col': pc.col,
+                  } as React.CSSProperties
+                }
+              >
+                <TileView value={pc.value} />
+              </div>
+            ))}
+
+          {/* Aligned tiles gliding smoothly into the pivot cell */}
+          {mergingTiles.map((mt) => (
+            <div
+              key={`ghost-${moveSeq}-${mt.step}-${mt.id}`}
+              className="tile-slot tile-ghost"
+              style={
+                {
+                  '--from-row': mt.fromRow,
+                  '--from-col': mt.fromCol,
+                  '--to-row': mt.toRow,
+                  '--to-col': mt.toCol,
+                  '--step': mt.step ?? 0,
+                } as React.CSSProperties
+              }
+            >
+              <TileView value={mt.value} />
+            </div>
+          ))}
+
+          {/* Active board tiles */}
+          {activeTiles.map((t) => {
+            const key = `${t.row},${t.col}`;
+            const mergedInfo = mergedMap.get(key);
+            const isPlaced = placedIdSet.has(t.id) && !mergedInfo;
+
+            return (
+              <div
+                key={t.id}
+                className={`tile-slot ${mergedInfo ? 'tile-slot-merged' : ''}`}
+                style={
+                  {
+                    '--row': t.row,
+                    '--col': t.col,
+                  } as React.CSSProperties
+                }
+              >
+                <TileView value={t.value} isNew={isPlaced} isMerged={Boolean(mergedInfo)} />
+              </div>
+            );
+          })}
+
+          {/* Visible pivot beacon + double fusion shockring */}
+          {mergedCells.map((m) => (
+            <div
+              key={`fx-${moveSeq}-${m.row}-${m.col}`}
+              className="fusion-fx-slot"
+              style={
+                {
+                  '--row': m.row,
+                  '--col': m.col,
+                } as React.CSSProperties
+              }
+            >
+              <div className="pivot-beacon" />
+              <div className="fusion-ring" />
+              <div className="fusion-ring fusion-ring-2" />
+            </div>
+          ))}
+
+          {/* Supernova 3x3 epicenter shockwave + nearby tiles visibly blasted & vaporized */}
+          {explosions.map((exp, idx) => (
+            <React.Fragment key={`sup-${moveSeq}-${idx}`}>
+              <div
+                className="supernova-epicenter"
+                style={
+                  {
+                    '--row': exp.row,
+                    '--col': exp.col,
+                  } as React.CSSProperties
+                }
+              >
+                <div className="supernova-core" />
+                <div className="supernova-wave" />
+                <div className="supernova-wave supernova-wave-2" />
+              </div>
+
+              {(exp.destroyedTiles ?? []).map((dt) => (
+                <div
+                  key={`shatter-${moveSeq}-${dt.id}`}
+                  className="tile-slot tile-shatter"
+                  style={
+                    {
+                      '--row': dt.row,
+                      '--col': dt.col,
+                      '--blast-dx': dt.dx,
+                      '--blast-dy': dt.dy,
+                      '--blast-rot': `${dt.dx * 22 - dt.dy * 16 || 18}deg`,
+                    } as React.CSSProperties
+                  }
+                >
+                  <TileView value={dt.value} />
+                  <div className="shatter-sparks" />
+                </div>
+              ))}
+            </React.Fragment>
+          ))}
+        </div>
+      </div>
+
+      {waitingMessage && !overlay && (
+        <div className="turn-wait-pill" aria-live="polite">
+          {waitingMessage}
+        </div>
+      )}
+
+      {overlay}
+    </div>
+  );
+};

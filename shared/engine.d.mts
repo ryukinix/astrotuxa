@@ -1,0 +1,122 @@
+export const GRID_SIZE: 6;
+export const MAX_NUMBER_TILE: 6;
+export const STAR_VALUE: 7;
+export const SUPERNOVA_MULTIPLIER: 7;
+export const MIN_ALIGN_COUNT: 3;
+
+export interface Tile {
+  id: number;
+  value: number;
+}
+
+export type Board = (Tile | null)[][];
+
+export type PieceKind = 'single' | 'double';
+
+export interface CursorPiece {
+  kind: PieceKind;
+  values: number[];
+  orientation: number; // 0: right, 1: down, 2: left, 3: up
+}
+
+export interface GameState {
+  board: Board;
+  currentPiece: CursorPiece;
+  nextPiece: CursorPiece;
+  score: number;
+  moves: number;
+  supernovas: number;
+  gameOver: boolean;
+  nextTileId: number;
+}
+
+export interface CellCoord {
+  row: number;
+  col: number;
+  value: number;
+  sourceValue?: number;
+}
+
+export interface PlacedCell extends CellCoord {
+  id: number;
+}
+
+export interface MergingTile {
+  id: number;
+  value: number;
+  fromRow: number;
+  fromCol: number;
+  toRow: number;
+  toCol: number;
+  resultValue: number;
+  isSupernova: boolean;
+  step: number;
+}
+
+export interface DestroyedTile {
+  id: number;
+  value: number;
+  row: number;
+  col: number;
+  dx: number;
+  dy: number;
+}
+
+export interface SupernovaEvent {
+  row: number;
+  col: number;
+  sum: number;
+  points: number;
+  cells: CellCoord[];
+  destroyedTiles?: DestroyedTile[];
+}
+
+export interface PlaceResult {
+  state: GameState;
+  placed: boolean;
+  placedCells: PlacedCell[];
+  pointsGained: number;
+  mergePoints: number;
+  explosionPoints: number;
+  mergedCells: CellCoord[];
+  mergingTiles: MergingTile[];
+  explosions: SupernovaEvent[];
+  starsCreated: number;
+  chainCount: number;
+}
+
+export function createEmptyBoard(): Board;
+export function cloneBoard(board: Board): Board;
+export function getEmptyCells(board: Board): [number, number][];
+export function pickRandomValue(rng?: () => number): number;
+export function pickRandomPiece(rng?: () => number): CursorPiece;
+export function rotatePiece(piece: CursorPiece, delta?: number): CursorPiece;
+export function resolvePlacementCells(
+  piece: CursorPiece,
+  row: number,
+  col: number,
+  orientationOverride?: number,
+): CellCoord[] | null;
+export function canPlaceAt(
+  board: Board,
+  piece: CursorPiece,
+  row: number,
+  col: number,
+  orientationOverride?: number,
+): boolean;
+export function canPlacePieceAnywhere(board: Board, piece: CursorPiece): boolean;
+export function createInitialState(rng?: () => number): GameState;
+export function isGameOver(board: Board, piece?: CursorPiece): boolean;
+export function findAlignedLineCells(
+  board: Board,
+  row: number,
+  col: number,
+  value: number,
+): { row: number; col: number }[];
+export function placeTile(
+  state: GameState,
+  row: number,
+  col: number,
+  rng?: () => number,
+  orientationOverride?: number,
+): PlaceResult;

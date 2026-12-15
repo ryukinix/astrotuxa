@@ -1,0 +1,91 @@
+/**
+ * Minimal Web Audio API synthesizer for cosmic feedback sounds.
+ */
+
+let audioCtx: AudioContext | null = null;
+
+function getCtx(): AudioContext | null {
+  if (typeof window === 'undefined') return null;
+  if (!audioCtx) {
+    const Ctor = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!Ctor) return null;
+    audioCtx = new Ctor();
+  }
+  if (audioCtx.state === 'suspended') {
+    audioCtx.resume().catch(() => {});
+  }
+  return audioCtx;
+}
+
+export function playMoveSound(muted: boolean): void {
+  if (muted) return;
+  const ctx = getCtx();
+  if (!ctx) return;
+
+  const now = ctx.currentTime;
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = 'sine';
+  osc.frequency.setValueAtTime(190, now);
+  osc.frequency.exponentialRampToValueAtTime(135, now + 0.055);
+  gain.gain.setValueAtTime(0.04, now);
+  gain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+  osc.connect(gain).connect(ctx.destination);
+  osc.start(now);
+  osc.stop(now + 0.065);
+}
+
+export function playMergeSound(maxMergedValue: number, muted: boolean): void {
+  if (muted) return;
+  const ctx = getCtx();
+  if (!ctx) return;
+
+  const now = ctx.currentTime;
+  const baseFreq = 240 + Math.min(maxMergedValue, 7) * 65;
+
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = maxMergedValue >= 7 ? 'triangle' : 'sine';
+  osc.frequency.setValueAtTime(baseFreq, now);
+  osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.35, now + 0.14);
+  gain.gain.setValueAtTime(0.08, now);
+  gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+  osc.connect(gain).connect(ctx.destination);
+  osc.start(now);
+  osc.stop(now + 0.17);
+}
+
+export function playSupernovaSound(muted: boolean): void {
+  if (muted) return;
+  const ctx = getCtx();
+  if (!ctx) return;
+
+  const now = ctx.currentTime;
+
+  // Sub-bass cosmic shockwave
+  const sub = ctx.createOscillator();
+  const subGain = ctx.createGain();
+  sub.type = 'sawtooth';
+  sub.frequency.setValueAtTime(150, now);
+  sub.frequency.exponentialRampToValueAtTime(38, now + 0.42);
+  subGain.gain.setValueAtTime(0.14, now);
+  subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
+  sub.connect(subGain).connect(ctx.destination);
+  sub.start(now);
+  sub.stop(now + 0.46);
+
+  // Shimmering star chord
+  const notes = [523.25, 659.25, 783.99, 1046.5];
+  notes.forEach((freq, idx) => {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    const start = now + idx * 0.035;
+    osc.frequency.setValueAtTime(freq, start);
+    gain.gain.setValueAtTime(0.06, start);
+    gain.gain.exponentialRampToValueAtTime(0.001, start + 0.38);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(start);
+    osc.stop(start + 0.4);
+  });
+}

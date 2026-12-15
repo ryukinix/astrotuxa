@@ -1,0 +1,509 @@
+/**
+ * Pure 6x6 AstroTuxa placement + align-3+ game engine with single and rotatable double pieces.
+ *
+ * Rules:
+ * - 6x6 grid.
+ * - Each turn, the cursor holds either a single tile or a double (domino) tile pair.
+ * - Double pieces can be rotated 90 deg clockwise (orientations 0..3: right, down, left, up).
+ * - The player selects a position on the 6x6 grid to fix the piece(s).
+ * - Whenever 3 or more identical tiles (1..6) are aligned horizontally and/or vertically
+ *   passing through the pivot (the placed cell), they merge into the pivot upgrading by +1 (6 -> Star 7).
+ * - Merges chain-react on the same pivot if the upgraded tile forms a new 3+ alignment.
+ * - Adjacent Stars (7 + 7) collide into the pivot and trigger a 3x3 Supernova destroying all
+ *   surrounding tiles, awarding (sum of destroyed tiles) * 7 points.
+ * - Game ends when the current cursor piece cannot be placed anywhere on the board (in any rotation).
+ */
+
+export const GRID_SIZE = 6;
+export const MAX_NUMBER_TILE = 6;
+export const STAR_VALUE = 7;
+export const SUPERNOVA_MULTIPLIER = 7;
+export const MIN_ALIGN_COUNT = 3;
+
+const ORIENTATION_OFFSETS = [
+  [0, 1],  // 0: right  ([a][b])
+  [1, 0],  // 1: down   ([a] / [b])
+  [0, -1], // 2: left   ([b][a])
+  [-1, 0], // 3: up     ([b] / [a])
+];
+
+/**
+ * Create an empty 6x6 board filled with nulls.
+ */
+export function createEmptyBoard() {
+  return Array.from({ length: GRID_SIZE }, () => Array(GRID_SIZE).fill(null));
+}
+
+/**
+ * Deep-clone a 6x6 board.
+ */
+export function cloneBoard(board) {
+  return board.map((row) => row.map((cell) => (cell ? { ...cell } : null)));
+}
+
+/**
+ * List all empty [row, col] coordinates on the board.
+ */
+export function getEmptyCells(board) {
+  const cells = [];
+  for (let r = 0; r < GRID_SIZE; r++) {
+    for (let c = 0; c < GRID_SIZE; c++) {
+      if (!board[r][c]) cells.push([r, c]);
+    }
+  }
+  return cells;
+}
+
+/**
+ * Pick a random tile value (1..5 weighted).
+ */
+export function pickRandomValue(rng = Math.random) {
+  const r = rng();
+  if (r < 0.52) return 1;
+  if (r < 0.80) return 2;
+  if (r < 0.93) return 3;
+  if (r < 0.985) return 4;
+  return 5;
+}
+
+/**
+ * Pick a random cursor piece: either single (45%) or rotatable double (55%).
+ */
+export function pickRandomPiece(rng = Math.random) {
+  const isDouble = rng() < 0.55;
+  if (!isDouble) {
+    return {
+      kind: 'single',
+      values: [pickRandomValue(rng)],
+      orientation: 0,
+    };
+  }
+  return {
+    kind: 'double',
+    values: [pickRandomValue(rng), pickRandomValue(rng)],
+    orientation: 0,
+  };
+}
+
+/**
+ * Rotate a cursor piece 90 degrees (delta = 1 clockwise, -1 counter-clockwise; no-op for singles).
+ */
+export function rotatePiece(piece, delta = 1) {
+  if (!piece || piece.kind !== 'double') return piece;
+  return {
+    ...piece,
+    orientation: (((piece.orientation + delta) % 4) + 4) % 4,
+  };
+}
+
+/**
+ * Resolve the board cells occupied when placing `piece` anchored at `(row, col)`.
+ * Applies smart edge clamping for double pieces so tapping/hovering an edge cell
+ * automatically shifts 1 cell inward if needed.
+ */
+export function resolvePlacementCells(piece, row, col, orientationOverride) {
+  if (row < 0 || row >= GRID_SIZE || col < 0 || col >= GRID_SIZE) return null;
+
+  if (piece.kind === 'single') {
+    return [{ row, col, value: piece.values[0] }];
+  }
+
+  const ori = (((orientationOverride ?? piece.orientation) % 4) + 4) % 4;
+  const [dr, dc] = ORIENTATION_OFFSETS[ori];
+  let r1 = row;
+  let c1 = col;
+  let r2 = r1 + dr;
+  let c2 = c1 + dc;
+
+  if (r2 < 0) {
+    r1 -= r2;
+    r2 = 0;
+  } else if (r2 >= GRID_SIZE) {
+    r1 -= r2 - (GRID_SIZE - 1);
+    r2 = GRID_SIZE - 1;
+  }
+  if (c2 < 0) {
+    c1 -= c2;
+    c2 = 0;
+  } else if (c2 >= GRID_SIZE) {
+    c1 -= c2 - (GRID_SIZE - 1);
+    c2 = GRID_SIZE - 1;
+  }
+
+  if (r1 < 0 || r1 >= GRID_SIZE || c1 < 0 || c1 >= GRID_SIZE) return null;
+
+  return [
+    { row: r1, col: c1, value: piece.values[0] },
+    { row: r2, col: c2, value: piece.values[1] },
+  ];
+}
+
+/**
+ * Return true if `piece` can be placed at `(row, col)` (with optional orientation) on `board`.
+ */
+export function canPlaceAt(board, piece, row, col, orientationOverride) {
+  const cells = resolvePlacementCells(piece, row, col, orientationOverride);
+  if (!cells) return false;
+  return cells.every((c) => board[c.row][c.col] === null);
+}
+
+/**
+ * Return true if `piece` has at least one valid placement anywhere on `board` (in any orientation).
+ */
+export function canPlacePieceAnywhere(board, piece) {
+  if (piece.kind === 'single') {
+    return getEmptyCells(board).length > 0;
+  }
+  for (let r = 0; r < GRID_SIZE; r++) {
+    for (let c = 0; c < GRID_SIZE; c++) {
+      if (board[r][c] !== null) continue;
+      if (c + 1 < GRID_SIZE && board[r][c + 1] === null) return true;
+      if (r + 1 < GRID_SIZE && board[r + 1][c] === null) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Create a fresh initial game state with an empty 6x6 board and current/next cursor pieces.
+ */
+export function createInitialState(rng = Math.random) {
+  return {
+    board: createEmptyBoard(),
+    currentPiece: pickRandomPiece(rng),
+    nextPiece: pickRandomPiece(rng),
+    score: 0,
+    moves: 0,
+    supernovas: 0,
+    gameOver: false,
+    nextTileId: 1,
+  };
+}
+
+/**
+ * Return true when no valid placement exists for `piece` (or board is completely full).
+ */
+export function isGameOver(board, piece) {
+  if (piece) {
+    return !canPlacePieceAnywhere(board, piece);
+  }
+  return getEmptyCells(board).length === 0;
+}
+
+/**
+ * Collect the continuous horizontal and vertical runs of `value` passing through `(jr, jc)`.
+ */
+function getCrossAt(board, jr, jc, value) {
+  const matched = new Map();
+  matched.set(`${jr},${jc}`, { row: jr, col: jc });
+
+  for (let c = jc - 1; c >= 0 && board[jr][c]?.value === value; c--) {
+    matched.set(`${jr},${c}`, { row: jr, col: c });
+  }
+  for (let c = jc + 1; c < GRID_SIZE && board[jr][c]?.value === value; c++) {
+    matched.set(`${jr},${c}`, { row: jr, col: c });
+  }
+  for (let r = jr - 1; r >= 0 && board[r][jc]?.value === value; r--) {
+    matched.set(`${r},${jc}`, { row: r, col: jc });
+  }
+  for (let r = jr + 1; r < GRID_SIZE && board[r][jc]?.value === value; r++) {
+    matched.set(`${r},${jc}`, { row: r, col: jc });
+  }
+
+  return Array.from(matched.values());
+}
+
+/**
+ * Find the largest continuous straight-line, L-shape, T-shape, or cross (+) grouping
+ * of equal `value` tiles containing the pivot `(row, col)`.
+ * Every tile in the returned grouping lies on an unbroken horizontal or vertical run
+ * intersecting at a single junction cell (either the pivot itself or on the pivot's
+ * horizontal/vertical run). Returns [] if fewer than MIN_ALIGN_COUNT (3) tiles match.
+ */
+export function findAlignedLineCells(board, row, col, value) {
+  if (board[row]?.[col]?.value !== value) return [];
+
+  // Start with the cross centered directly on the pivot (preferred on ties).
+  const pivotCross = getCrossAt(board, row, col, value);
+  let best = pivotCross;
+
+  // Also check junctions along the pivot's continuous horizontal & vertical runs
+  // so L-shapes and T-shapes work regardless of which tip/corner was placed last.
+  for (const candidate of pivotCross) {
+    if (candidate.row === row && candidate.col === col) continue;
+    const cross = getCrossAt(board, candidate.row, candidate.col, value);
+    if (cross.length > best.length) {
+      best = cross;
+    }
+  }
+
+  return best.length >= MIN_ALIGN_COUNT ? best : [];
+}
+
+/**
+ * Find orthogonally adjacent Star tiles around (row, col).
+ */
+function findAdjacentStars(board, row, col) {
+  const dirs = [
+    [-1, 0],
+    [1, 0],
+    [0, -1],
+    [0, 1],
+  ];
+  const stars = [];
+  for (const [dr, dc] of dirs) {
+    const nr = row + dr;
+    const nc = col + dc;
+    if (nr >= 0 && nr < GRID_SIZE && nc >= 0 && nc < GRID_SIZE) {
+      if (board[nr][nc]?.value === STAR_VALUE) {
+        stars.push({ row: nr, col: nc, tile: board[nr][nc] });
+      }
+    }
+  }
+  return stars;
+}
+
+/**
+ * Place the current cursor piece (single or double) at `(row, col)` with optional `orientation`,
+ * resolving aligned 3+ merges (pivoting on the placed cell(s), including chain reactions)
+ * and Star + Star 3x3 Supernova blasts.
+ */
+export function placeTile(state, row, col, rng = Math.random, orientationOverride) {
+  const targetCells = resolvePlacementCells(
+    state.currentPiece,
+    row,
+    col,
+    orientationOverride,
+  );
+
+  if (
+    state.gameOver ||
+    !targetCells ||
+    targetCells.some((c) => state.board[c.row][c.col] !== null)
+  ) {
+    return {
+      state,
+      placed: false,
+      placedCells: [],
+      pointsGained: 0,
+      mergePoints: 0,
+      explosionPoints: 0,
+      mergedCells: [],
+      mergingTiles: [],
+      explosions: [],
+      starsCreated: 0,
+      chainCount: 0,
+    };
+  }
+
+  const nextBoard = cloneBoard(state.board);
+  let nextTileId = state.nextTileId;
+  const placedCells = [];
+
+  for (const tc of targetCells) {
+    const id = nextTileId++;
+    nextBoard[tc.row][tc.col] = { id, value: tc.value };
+    placedCells.push({ row: tc.row, col: tc.col, value: tc.value, id });
+  }
+
+  let mergePoints = 0;
+  let explosionPoints = 0;
+  let starsCreated = 0;
+  let wave = 0;
+  const mergedPivotMap = new Map();
+  const mergingTiles = [];
+  const explosions = [];
+
+  // Resolve merges in synchronous waves across all placed pivots so that when a double piece
+  // with different values triggers two independent merges, both are resolved and scored
+  // independently before any subsequent chain reactions or supernovas run.
+  while (true) {
+    // 1. Collect all independent 3+ merges for this wave from the current board state.
+    const waveMerges = [];
+    const claimedKeys = new Set();
+
+    for (const pivot of placedCells) {
+      const pr = pivot.row;
+      const pc = pivot.col;
+      const pivotKey = `${pr},${pc}`;
+      if (claimedKeys.has(pivotKey)) continue;
+
+      const pivotTile = nextBoard[pr][pc];
+      if (!pivotTile || pivotTile.value === STAR_VALUE) continue;
+
+      const aligned = findAlignedLineCells(nextBoard, pr, pc, pivotTile.value);
+      if (aligned.length < MIN_ALIGN_COUNT) continue;
+
+      // Ensure disjoint claims if both halves of a same-value double piece touch the same group.
+      if (aligned.some((p) => claimedKeys.has(`${p.row},${p.col}`))) continue;
+
+      for (const p of aligned) {
+        claimedKeys.add(`${p.row},${p.col}`);
+      }
+      waveMerges.push({ pivot, value: pivotTile.value, aligned });
+    }
+
+    if (waveMerges.length > 0) {
+      for (const m of waveMerges) {
+        const pr = m.pivot.row;
+        const pc = m.pivot.col;
+        const newValue = m.value === MAX_NUMBER_TILE ? STAR_VALUE : m.value + 1;
+        if (newValue === STAR_VALUE) {
+          starsCreated += 1;
+        }
+
+        mergePoints += m.aligned.length * m.value;
+
+        for (const pos of m.aligned) {
+          const tile = nextBoard[pos.row][pos.col];
+          if (!tile) continue;
+          mergingTiles.push({
+            id: tile.id,
+            value: tile.value,
+            fromRow: pos.row,
+            fromCol: pos.col,
+            toRow: pr,
+            toCol: pc,
+            resultValue: newValue,
+            isSupernova: false,
+            step: wave,
+          });
+          if (pos.row !== pr || pos.col !== pc) {
+            nextBoard[pos.row][pos.col] = null;
+          }
+        }
+
+        nextBoard[pr][pc] = { id: nextTileId++, value: newValue };
+        mergedPivotMap.set(`${pr},${pc}`, {
+          row: pr,
+          col: pc,
+          value: newValue,
+          sourceValue: m.pivot.value,
+        });
+      }
+
+      wave += 1;
+      continue;
+    }
+
+    // 2. If no normal merges remain in this wave, check for Star + Star 3x3 Supernova blasts.
+    let detonated = false;
+    for (const pivot of placedCells) {
+      const pr = pivot.row;
+      const pc = pivot.col;
+      const pivotTile = nextBoard[pr][pc];
+      if (!pivotTile || pivotTile.value !== STAR_VALUE) continue;
+
+      const adjStars = findAdjacentStars(nextBoard, pr, pc);
+      if (adjStars.length === 0) continue;
+
+      detonated = true;
+      for (const s of adjStars) {
+        mergingTiles.push({
+          id: s.tile.id,
+          value: STAR_VALUE,
+          fromRow: s.row,
+          fromCol: s.col,
+          toRow: pr,
+          toCol: pc,
+          resultValue: STAR_VALUE,
+          isSupernova: true,
+          step: wave,
+        });
+      }
+      mergingTiles.push({
+        id: pivotTile.id,
+        value: STAR_VALUE,
+        fromRow: pr,
+        fromCol: pc,
+        toRow: pr,
+        toCol: pc,
+        resultValue: STAR_VALUE,
+        isSupernova: true,
+        step: wave,
+      });
+
+      const adjStarKeys = new Set(adjStars.map((s) => `${s.row},${s.col}`));
+      const affected = [];
+      const destroyedTiles = [];
+      let localSum = 0;
+
+      for (let dr = -1; dr <= 1; dr++) {
+        for (let dc = -1; dc <= 1; dc++) {
+          const nr = pr + dr;
+          const nc = pc + dc;
+          if (nr < 0 || nr >= GRID_SIZE || nc < 0 || nc >= GRID_SIZE) continue;
+
+          const cell = nextBoard[nr][nc];
+          if (cell) {
+            localSum += cell.value;
+            affected.push({ row: nr, col: nc, value: cell.value });
+            const isCollidingStar = (nr === pr && nc === pc) || adjStarKeys.has(`${nr},${nc}`);
+            if (!isCollidingStar) {
+              destroyedTiles.push({
+                id: cell.id,
+                value: cell.value,
+                row: nr,
+                col: nc,
+                dx: dc,
+                dy: dr,
+              });
+            }
+          } else {
+            affected.push({ row: nr, col: nc, value: 0 });
+          }
+          nextBoard[nr][nc] = null;
+        }
+      }
+
+      const pts = localSum * SUPERNOVA_MULTIPLIER;
+      explosionPoints += pts;
+      explosions.push({
+        row: pr,
+        col: pc,
+        sum: localSum,
+        points: pts,
+        cells: affected,
+        destroyedTiles,
+      });
+    }
+
+    if (!detonated) break;
+    wave += 1;
+  }
+
+  const survivingMergedCells = Array.from(mergedPivotMap.values()).filter(
+    (m) => nextBoard[m.row][m.col] !== null,
+  );
+  const totalChains = wave;
+
+  const nextCurrentPiece = state.nextPiece;
+  const nextUpcomingPiece = pickRandomPiece(rng);
+  const pointsGained = mergePoints + explosionPoints;
+  const gameOver = isGameOver(nextBoard, nextCurrentPiece);
+
+  const nextState = {
+    board: nextBoard,
+    currentPiece: nextCurrentPiece,
+    nextPiece: nextUpcomingPiece,
+    score: state.score + pointsGained,
+    moves: state.moves + 1,
+    supernovas: state.supernovas + explosions.length,
+    gameOver,
+    nextTileId,
+  };
+
+  return {
+    state: nextState,
+    placed: true,
+    placedCells,
+    pointsGained,
+    mergePoints,
+    explosionPoints,
+    mergedCells: survivingMergedCells,
+    mergingTiles,
+    explosions,
+    starsCreated,
+    chainCount: totalChains,
+  };
+}
