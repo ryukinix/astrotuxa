@@ -27,6 +27,7 @@ import {
 } from './game/storage';
 import { playMergeSound, playMoveSound, playSupernovaSound } from './game/sound';
 import { resolvePointerTarget } from './game/placementSnap';
+import { pickRandomAstronomyName } from './game/astronomyNames';
 import { BoardView, type CursorPos } from './components/BoardView';
 import { TileView } from './components/TileView';
 import { MultiplayerModal } from './components/MultiplayerModal';
@@ -100,7 +101,9 @@ export const App: React.FC = () => {
   // Online Multiplayer state
   const [mpModalOpen, setMpModalOpen] = useState(false);
   const [mpModalMode, setMpModalMode] = useState<MultiplayerMode>('coop');
-  const [playerName, setPlayerName] = useState<string>(() => loadPlayerName() || 'Astronauta');
+  const [playerName, setPlayerName] = useState<string>(
+    () => loadPlayerName() || pickRandomAstronomyName(),
+  );
   const [initialJoinCode, setInitialJoinCode] = useState('');
   const [roomCode, setRoomCode] = useState<string | null>(null);
   const [mySlot, setMySlot] = useState<number>(0);
@@ -315,14 +318,20 @@ export const App: React.FC = () => {
     [triggerFx, updateBestIfNeeded],
   );
 
-  // Check URL invite params on first load (?room=XXXX&mode=coop|comp)
+  // Check URL invite params on first load (?room=XXXX&mode=coop|comp):
+  // open the focused invite-join prompt asking only for the player's name and wait.
+  const inviteParsedRef = useRef(false);
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    const roomParam = params.get('room');
+    const roomParam = params.get('room')?.trim().toUpperCase();
     const modeParam = params.get('mode');
-    if (roomParam) {
-      setInitialJoinCode(roomParam.toUpperCase());
+    if (roomParam && !inviteParsedRef.current) {
+      inviteParsedRef.current = true;
+      setInitialJoinCode(roomParam);
       setMpModalMode(modeParam === 'comp' ? 'comp' : 'coop');
+      if (!loadPlayerName()) {
+        setPlayerName(pickRandomAstronomyName());
+      }
       setMpModalOpen(true);
     }
     return () => {
@@ -504,8 +513,12 @@ export const App: React.FC = () => {
   };
 
   const openMultiplayerModal = (mode: MultiplayerMode) => {
+    setInitialJoinCode('');
     setMpModalMode(mode);
     setMpError(null);
+    if (!loadPlayerName()) {
+      setPlayerName((prev) => pickRandomAstronomyName(prev));
+    }
     setMpModalOpen(true);
   };
 
@@ -515,7 +528,8 @@ export const App: React.FC = () => {
   };
 
   const handleCreateRoom = (mode: MultiplayerMode) => {
-    const cleanName = playerName.trim() || 'Astronauta 1';
+    const cleanName = playerName.trim() || pickRandomAstronomyName();
+    setPlayerName(cleanName);
     savePlayerName(cleanName);
     ensureSocket(() => {
       wsRef.current?.send(
@@ -529,7 +543,8 @@ export const App: React.FC = () => {
   };
 
   const handleJoinRoom = (code: string) => {
-    const cleanName = playerName.trim() || 'Astronauta 2';
+    const cleanName = playerName.trim() || pickRandomAstronomyName();
+    setPlayerName(cleanName);
     savePlayerName(cleanName);
     ensureSocket(() => {
       wsRef.current?.send(

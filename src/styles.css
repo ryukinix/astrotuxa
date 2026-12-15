@@ -1338,6 +1338,46 @@ input {
   gap: 8px;
 }
 
+.name-input-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.invite-room-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: rgba(8, 13, 28, 0.78);
+  border: 1px solid rgba(255, 212, 82, 0.28);
+  border-radius: 10px;
+  padding: 8px 12px;
+}
+
+.shuffle-name-btn {
+  width: 42px;
+  height: 42px;
+  border-radius: 10px;
+  border: 1px solid rgba(132, 168, 255, 0.34);
+  background: rgba(24, 35, 70, 0.9);
+  color: var(--text-main);
+  font-size: 1.05rem;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: transform 110ms ease, border-color 140ms ease, background 140ms ease;
+}
+
+.shuffle-name-btn:hover {
+  border-color: var(--accent-cyan);
+  background: rgba(30, 46, 92, 0.95);
+}
+
+.shuffle-name-btn:active {
+  transform: scale(0.93);
+}
+
 .divider {
   display: flex;
   align-items: center;

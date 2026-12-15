@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import type { MultiplayerMode } from '../game/multiplayer';
+import { pickRandomAstronomyName } from '../game/astronomyNames';
 
 interface MultiplayerModalProps {
   open: boolean;
@@ -37,9 +38,16 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
   const [joinCode, setJoinCode] = useState(initialJoinCode);
   const [copied, setCopied] = useState(false);
 
+  useEffect(() => {
+    if (initialJoinCode) {
+      setJoinCode(initialJoinCode);
+    }
+  }, [initialJoinCode]);
+
   if (!open) return null;
 
   const isCoop = mode === 'coop';
+  const isInviteJoin = Boolean(initialJoinCode) && !waitingForPeer;
   const shareUrl = roomCode
     ? `${window.location.origin}${window.location.pathname}?room=${roomCode}&mode=${mode}`
     : '';
@@ -87,18 +95,72 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
               </button>
             </div>
           </div>
+        ) : isInviteJoin ? (
+          <form
+            className="mp-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              onJoinRoom(initialJoinCode.trim().toUpperCase());
+            }}
+          >
+            <div className="invite-room-banner">
+              <span className="waiting-label">Convite para Sala</span>
+              <span className="room-pill">{initialJoinCode}</span>
+            </div>
+
+            <label className="field-label">
+              Escolha seu apelido
+              <div className="name-input-row">
+                <input
+                  type="text"
+                  className="text-input"
+                  maxLength={16}
+                  autoFocus
+                  placeholder="Ex: Europa, Halley, Sirius..."
+                  value={playerName}
+                  onChange={(e) => onChangeName(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="shuffle-name-btn"
+                  onClick={() => onChangeName(pickRandomAstronomyName(playerName))}
+                  title="Sortear nome astronômico"
+                  aria-label="Sortear nome astronômico aleatório"
+                >
+                  🎲
+                </button>
+              </div>
+            </label>
+
+            {error && <div className="error-banner">{error}</div>}
+
+            <button type="submit" className="primary-btn full-width" disabled={connecting}>
+              {connecting ? 'Entrando...' : `Entrar na sala ${initialJoinCode}`}
+            </button>
+          </form>
         ) : (
           <div className="mp-form">
             <label className="field-label">
               Seu apelido
-              <input
-                type="text"
-                className="text-input"
-                maxLength={16}
-                placeholder="Ex: Astronauta"
-                value={playerName}
-                onChange={(e) => onChangeName(e.target.value)}
-              />
+              <div className="name-input-row">
+                <input
+                  type="text"
+                  className="text-input"
+                  maxLength={16}
+                  placeholder="Ex: Europa, Halley, Sirius..."
+                  value={playerName}
+                  onChange={(e) => onChangeName(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="shuffle-name-btn"
+                  onClick={() => onChangeName(pickRandomAstronomyName(playerName))}
+                  title="Sortear nome astronômico"
+                  aria-label="Sortear nome astronômico aleatório"
+                >
+                  🎲
+                </button>
+              </div>
             </label>
 
             {error && <div className="error-banner">{error}</div>}

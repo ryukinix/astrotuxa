@@ -17,6 +17,7 @@ const MIME_TYPES = {
   '.mjs': 'application/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
@@ -126,7 +127,14 @@ function handleStatic(req, res) {
 
   const ext = path.extname(filePath).toLowerCase();
   const mime = MIME_TYPES[ext] || 'application/octet-stream';
-  res.writeHead(200, { 'Content-Type': mime });
+  const baseName = path.basename(filePath);
+  const headers = { 'Content-Type': mime };
+  if (baseName === 'sw.js' || baseName === 'index.html' || baseName === 'manifest.webmanifest') {
+    headers['Cache-Control'] = 'no-cache';
+  } else if (reqPath.startsWith('/assets/')) {
+    headers['Cache-Control'] = 'public, max-age=31536000, immutable';
+  }
+  res.writeHead(200, headers);
   fs.createReadStream(filePath).pipe(res);
 }
 
@@ -197,6 +205,18 @@ wss.on('connection', (ws) => {
       }
 
       const name = sanitizeName(msg.name, 'Astronauta 2');
+      const normalized = name.toLocaleLowerCase('pt-BR');
+      const nameTaken = room.players.some(
+        (p) => p.name.toLocaleLowerCase('pt-BR') === normalized,
+      );
+      if (nameTaken) {
+        send(ws, {
+          type: 'error',
+          message: `Já existe um jogador chamado "${name}" nesta sala. Escolha outro apelido.`,
+        });
+        return;
+      }
+
       const player = {
         ws,
         slot: 1,
