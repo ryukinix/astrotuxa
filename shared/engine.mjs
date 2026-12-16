@@ -562,3 +562,54 @@ export function placeTile(state, row, col, rng = Math.random, orientationOverrid
     chainCount: totalChains,
   };
 }
+
+/**
+ * Dry-run placement preview: simulates placing `piece` at `(row, col)` on `board`
+ * to identify all tiles that will merge (including chains), whether a Star (★) will
+ * be forged, and the exact 3x3 cells affected if a Supernova will detonate.
+ */
+export function previewPlacement(board, piece, row, col) {
+  const dummyState = {
+    board,
+    currentPiece: piece,
+    nextPiece: piece,
+    score: 0,
+    moves: 0,
+    supernovas: 0,
+    gameOver: false,
+    nextTileId: 1_000_000,
+  };
+  const res = placeTile(dummyState, row, col, () => 0.5);
+  if (!res.placed) {
+    return {
+      valid: false,
+      mergingCoords: [],
+      pivotCoords: [],
+      willFormStar: false,
+      willExplode: false,
+      explosionCells: [],
+      pointsGained: 0,
+    };
+  }
+
+  const mergeMap = new Map();
+  for (const mt of res.mergingTiles) {
+    mergeMap.set(`${mt.fromRow},${mt.fromCol}`, { row: mt.fromRow, col: mt.fromCol });
+  }
+  const expMap = new Map();
+  for (const exp of res.explosions) {
+    for (const c of exp.cells) {
+      expMap.set(`${c.row},${c.col}`, { row: c.row, col: c.col });
+    }
+  }
+
+  return {
+    valid: true,
+    mergingCoords: Array.from(mergeMap.values()),
+    pivotCoords: res.mergedCells,
+    willFormStar: res.starsCreated > 0,
+    willExplode: res.explosions.length > 0,
+    explosionCells: Array.from(expMap.values()),
+    pointsGained: res.pointsGained,
+  };
+}

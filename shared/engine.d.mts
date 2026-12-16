@@ -115,6 +115,23 @@ export function findAlignedLineCells(
   col: number,
   value: number,
 ): { row: number; col: number }[];
+export interface PlacementPreview {
+  valid: boolean;
+  mergingCoords: { row: number; col: number }[];
+  pivotCoords: CellCoord[];
+  willFormStar: boolean;
+  willExplode: boolean;
+  explosionCells: { row: number; col: number }[];
+  pointsGained: number;
+}
+
+export function previewPlacement(
+  board: Board,
+  piece: CursorPiece,
+  row: number,
+  col: number,
+): PlacementPreview;
+
 export function placeTile(
   state: GameState,
   row: number,

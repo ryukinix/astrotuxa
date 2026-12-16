@@ -7,6 +7,7 @@ import {
   getSpawnWeights,
   pickRandomValue,
   placeTile,
+  previewPlacement,
   rotatePiece,
   resolvePlacementCells,
   isGameOver,
@@ -322,5 +323,23 @@ describe('AstroTuxa 6x6 single & double cursor placement engine', () => {
       if (val === 3 || val === 4) count34 += 1;
     }
     expect(count34 / samples).toBeGreaterThan(0.7);
+  });
+
+  it('previews merges, Star creation, and 3x3 Supernova blast zone without mutating board', () => {
+    const board = createEmptyBoard();
+    board[2][1] = { id: 1, value: 6 };
+    board[2][2] = { id: 2, value: 6 };
+    board[1][3] = { id: 3, value: STAR_VALUE }; // adjacent to (2,3) -> triggers Supernova!
+    board[3][3] = { id: 4, value: 4 };
+
+    const prev = previewPlacement(board, single(6), 2, 3);
+    expect(prev.valid).toBe(true);
+    expect(prev.willFormStar).toBe(true);
+    expect(prev.willExplode).toBe(true);
+    expect(prev.mergingCoords.length).toBeGreaterThanOrEqual(2);
+    expect(prev.explosionCells.length).toBe(9);
+    // Original board remains untouched
+    expect(board[2][3]).toBeNull();
+    expect(board[2][1]?.value).toBe(6);
   });
 });

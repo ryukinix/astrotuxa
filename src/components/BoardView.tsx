@@ -1,9 +1,7 @@
 import React, { useMemo, useRef } from 'react';
 import {
   GRID_SIZE,
-  MIN_ALIGN_COUNT,
-  cloneBoard,
-  findAlignedLineCells,
+  previewPlacement,
   resolvePlacementCells,
   type Board,
   type CellCoord,
@@ -88,24 +86,36 @@ export const BoardView: React.FC<BoardViewProps> = ({
     previewCells?.valid ? previewCells.cells.map((c) => `${c.row},${c.col}`) : [],
   );
 
-  // Preview which cells would align in 3+ if currentPiece is fixed at cursorPos.
+  // Full dry-run preview: detects multi-wave merges, L/T alignments, Star creation, and 3x3 Supernovas.
+  const placementPreview = useMemo(() => {
+    if (!previewCells || !previewCells.valid || !cursorPos) return null;
+    return previewPlacement(board, currentPiece, cursorPos.row, cursorPos.col);
+  }, [board, currentPiece, cursorPos, previewCells]);
+
   const alignHintSet = useMemo(() => {
     const set = new Set<string>();
-    if (!previewCells || !previewCells.valid) return set;
-    const tempBoard = cloneBoard(board);
-    for (const c of previewCells.cells) {
-      tempBoard[c.row][c.col] = { id: -1, value: c.value };
+    if (!placementPreview || !placementPreview.valid) return set;
+    for (const c of placementPreview.mergingCoords) {
+      set.add(`${c.row},${c.col}`);
     }
-    for (const c of previewCells.cells) {
-      const aligned = findAlignedLineCells(tempBoard, c.row, c.col, c.value);
-      if (aligned.length >= MIN_ALIGN_COUNT) {
-        for (const p of aligned) {
-          set.add(`${p.row},${p.col}`);
-        }
-      }
+    for (const p of placementPreview.pivotCoords) {
+      set.add(`${p.row},${p.col}`);
     }
     return set;
-  }, [board, previewCells]);
+  }, [placementPreview]);
+
+  const supernovaPreviewSet = useMemo(() => {
+    const set = new Set<string>();
+    if (!placementPreview || !placementPreview.willExplode) return set;
+    for (const c of placementPreview.explosionCells) {
+      set.add(`${c.row},${c.col}`);
+    }
+    return set;
+  }, [placementPreview]);
+
+  const willMergePreview = Boolean(placementPreview && placementPreview.mergingCoords.length > 0);
+  const willFormStarPreview = Boolean(placementPreview && placementPreview.willFormStar);
+  const willExplodePreview = Boolean(placementPreview && placementPreview.willExplode);
 
   // Collect active tiles with coordinates for GPU-accelerated positioning.
   const activeTiles: { id: number; value: number; row: number; col: number }[] = [];
@@ -209,6 +219,7 @@ export const BoardView: React.FC<BoardViewProps> = ({
             const isEmpty = board[r][c] === null;
             const isCursor = previewKeySet.has(key);
             const isAlignHint = alignHintSet.has(key);
+            const isSupernovaPreview = supernovaPreviewSet.has(key);
             const isBlast = blastSet.has(key);
             const burstPts = centerPoints.get(key);
 
@@ -217,6 +228,7 @@ export const BoardView: React.FC<BoardViewProps> = ({
               isEmpty && !disabled ? 'board-cell-empty' : '',
               isCursor ? 'board-cell-cursor' : '',
               isAlignHint ? 'board-cell-align-hint' : '',
+              isSupernovaPreview ? 'board-cell-supernova-preview' : '',
             ]
               .filter(Boolean)
               .join(' ');
@@ -251,9 +263,13 @@ export const BoardView: React.FC<BoardViewProps> = ({
                 className={`tile-slot tile-cursor-preview ${
                   !previewCells.valid
                     ? 'tile-cursor-invalid'
-                    : alignHintSet.size >= MIN_ALIGN_COUNT
-                      ? 'tile-cursor-ready'
-                      : ''
+                    : willExplodePreview
+                      ? 'tile-cursor-supernova'
+                      : willFormStarPreview
+                        ? 'tile-cursor-star'
+                        : willMergePreview
+                          ? 'tile-cursor-ready'
+                          : ''
                 }`}
                 style={
                   {
@@ -290,11 +306,21 @@ export const BoardView: React.FC<BoardViewProps> = ({
             const key = `${t.row},${t.col}`;
             const mergedInfo = mergedMap.get(key);
             const isPlaced = placedIdSet.has(t.id) && !mergedInfo;
+            const isPreviewMerge = alignHintSet.has(key);
+            const isPreviewBlast = supernovaPreviewSet.has(key);
 
             return (
               <div
                 key={t.id}
-                className={`tile-slot ${mergedInfo ? 'tile-slot-merged' : ''}`}
+                className={`tile-slot ${mergedInfo ? 'tile-slot-merged' : ''} ${
+                  isPreviewBlast
+                    ? 'tile-preview-supernova'
+                    : isPreviewMerge
+                      ? willFormStarPreview
+                        ? 'tile-preview-star'
+                        : 'tile-preview-merge'
+                      : ''
+                }`}
                 style={
                   {
                     '--row': t.row,

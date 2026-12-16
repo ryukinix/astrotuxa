@@ -636,6 +636,75 @@ input {
   box-shadow: 0 0 16px rgba(255, 212, 82, 0.65);
 }
 
+.tile-cursor-star {
+  opacity: 0.92;
+}
+
+.tile-cursor-star .tile {
+  border-color: #ffe680;
+  box-shadow: 0 0 22px rgba(255, 224, 102, 0.95);
+}
+
+.tile-cursor-supernova {
+  opacity: 0.95;
+}
+
+.tile-cursor-supernova .tile {
+  border-color: #ff6b4a;
+  box-shadow: 0 0 24px rgba(255, 94, 58, 0.95), 0 0 10px rgba(255, 224, 102, 0.9);
+}
+
+.board-cell-supernova-preview {
+  background: rgba(255, 90, 56, 0.24) !important;
+  box-shadow:
+    inset 0 0 0 2px rgba(255, 118, 72, 0.92),
+    0 0 16px rgba(255, 86, 54, 0.55);
+  animation: supernovaPreviewPulse 650ms ease-in-out infinite alternate;
+}
+
+.tile-preview-merge .tile {
+  box-shadow:
+    0 0 0 2px rgba(77, 226, 255, 0.95),
+    0 0 16px rgba(77, 226, 255, 0.65);
+  animation: mergePreviewPulse 680ms ease-in-out infinite alternate;
+}
+
+.tile-preview-star .tile {
+  box-shadow:
+    0 0 0 2px rgba(255, 224, 102, 0.98),
+    0 0 20px rgba(255, 212, 82, 0.85);
+  animation: mergePreviewPulse 540ms ease-in-out infinite alternate;
+}
+
+.tile-preview-supernova .tile {
+  box-shadow:
+    0 0 0 2px rgba(255, 102, 68, 0.98),
+    0 0 20px rgba(255, 78, 52, 0.85);
+  animation: supernovaPreviewPulse 500ms ease-in-out infinite alternate;
+}
+
+@keyframes mergePreviewPulse {
+  from {
+    transform: scale(1);
+    filter: brightness(1.06);
+  }
+  to {
+    transform: scale(1.045);
+    filter: brightness(1.22);
+  }
+}
+
+@keyframes supernovaPreviewPulse {
+  from {
+    opacity: 0.86;
+    filter: brightness(1.08);
+  }
+  to {
+    opacity: 1;
+    filter: brightness(1.28);
+  }
+}
+
 .tile-cursor-invalid {
   opacity: 0.48;
   z-index: 5;
