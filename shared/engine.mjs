@@ -202,20 +202,29 @@ export function canPlaceAt(board, piece, row, col, orientationOverride) {
 }
 
 /**
+ * Count how many distinct adjacent empty pairs (horizontal + vertical) exist on `board`.
+ * Used both for double-piece placement checks and the board Danger State indicator.
+ */
+export function countAdjacentEmptyPairs(board) {
+  let pairs = 0;
+  for (let r = 0; r < GRID_SIZE; r++) {
+    for (let c = 0; c < GRID_SIZE; c++) {
+      if (board[r][c] !== null) continue;
+      if (c + 1 < GRID_SIZE && board[r][c + 1] === null) pairs += 1;
+      if (r + 1 < GRID_SIZE && board[r + 1][c] === null) pairs += 1;
+    }
+  }
+  return pairs;
+}
+
+/**
  * Return true if `piece` has at least one valid placement anywhere on `board` (in any orientation).
  */
 export function canPlacePieceAnywhere(board, piece) {
   if (piece.kind === 'single') {
     return getEmptyCells(board).length > 0;
   }
-  for (let r = 0; r < GRID_SIZE; r++) {
-    for (let c = 0; c < GRID_SIZE; c++) {
-      if (board[r][c] !== null) continue;
-      if (c + 1 < GRID_SIZE && board[r][c + 1] === null) return true;
-      if (r + 1 < GRID_SIZE && board[r + 1][c] === null) return true;
-    }
-  }
-  return false;
+  return countAdjacentEmptyPairs(board) > 0;
 }
 
 /**

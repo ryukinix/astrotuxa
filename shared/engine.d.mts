@@ -88,6 +88,7 @@ export interface PlaceResult {
 export function createEmptyBoard(): Board;
 export function cloneBoard(board: Board): Board;
 export function getEmptyCells(board: Board): [number, number][];
+export function countAdjacentEmptyPairs(board: Board): number;
 export const MAX_SPAWN_TILE: number;
 export function getSpawnWeights(board?: Board | null): number[];
 export function pickRandomValue(rng?: () => number, board?: Board | null): number;

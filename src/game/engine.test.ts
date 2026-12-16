@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   GRID_SIZE,
   STAR_VALUE,
+  countAdjacentEmptyPairs,
   createEmptyBoard,
   createInitialState,
   getSpawnWeights,
@@ -341,5 +342,29 @@ describe('AstroTuxa 6x6 single & double cursor placement engine', () => {
     // Original board remains untouched
     expect(board[2][3]).toBeNull();
     expect(board[2][1]?.value).toBe(6);
+  });
+
+  it('counts distinct adjacent empty pairs accurately for Danger State', () => {
+    const empty = createEmptyBoard();
+    // 6x6 empty grid has 6*5 horizontal + 5*6 vertical = 60 adjacent empty pairs
+    expect(countAdjacentEmptyPairs(empty)).toBe(60);
+
+    const almostFull = createEmptyBoard();
+    let id = 1;
+    for (let r = 0; r < GRID_SIZE; r++) {
+      for (let c = 0; c < GRID_SIZE; c++) {
+        almostFull[r][c] = { id: id++, value: 1 };
+      }
+    }
+    // Open a 2x2 empty square at (0,0)-(1,1) -> 4 adjacent pairs (2 horiz + 2 vert)
+    almostFull[0][0] = null;
+    almostFull[0][1] = null;
+    almostFull[1][0] = null;
+    almostFull[1][1] = null;
+    expect(countAdjacentEmptyPairs(almostFull)).toBe(4);
+
+    // Block (1,1) -> only (0,0)-(0,1) and (0,0)-(1,0) remain -> 2 pairs (danger zone!)
+    almostFull[1][1] = { id: id++, value: 2 };
+    expect(countAdjacentEmptyPairs(almostFull)).toBe(2);
   });
 });

@@ -1,6 +1,7 @@
 import React, { useMemo, useRef } from 'react';
 import {
   GRID_SIZE,
+  countAdjacentEmptyPairs,
   previewPlacement,
   resolvePlacementCells,
   type Board,
@@ -117,6 +118,10 @@ export const BoardView: React.FC<BoardViewProps> = ({
   const willFormStarPreview = Boolean(placementPreview && placementPreview.willFormStar);
   const willExplodePreview = Boolean(placementPreview && placementPreview.willExplode);
 
+  // Danger State: warn when 3 or fewer adjacent empty pairs remain for double pieces.
+  const adjacentEmptyPairs = useMemo(() => countAdjacentEmptyPairs(board), [board]);
+  const isDanger = !overlay && adjacentEmptyPairs <= 3;
+
   // Collect active tiles with coordinates for GPU-accelerated positioning.
   const activeTiles: { id: number; value: number; row: number; col: number }[] = [];
   for (let r = 0; r < GRID_SIZE; r++) {
@@ -195,7 +200,9 @@ export const BoardView: React.FC<BoardViewProps> = ({
 
   return (
     <div
-      className={`board-shell ${explosions.length > 0 ? 'board-shake' : ''} ${disabled ? 'board-locked' : ''}`}
+      className={`board-shell ${explosions.length > 0 ? 'board-shake' : ''} ${
+        isDanger ? 'board-danger' : ''
+      } ${disabled ? 'board-locked' : ''}`}
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
@@ -390,6 +397,17 @@ export const BoardView: React.FC<BoardViewProps> = ({
           ))}
         </div>
       </div>
+
+      {isDanger && !waitingMessage && (
+        <div
+          className={`danger-pill ${adjacentEmptyPairs === 0 ? 'danger-critical' : ''}`}
+          aria-live="polite"
+        >
+          {adjacentEmptyPairs === 0
+            ? '⚠ Sem pares livres p/ duplas'
+            : `⚠ ${adjacentEmptyPairs} ${adjacentEmptyPairs === 1 ? 'par livre' : 'pares livres'}`}
+        </div>
+      )}
 
       {waitingMessage && !overlay && (
         <div className="turn-wait-pill" aria-live="polite">
