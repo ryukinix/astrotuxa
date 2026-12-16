@@ -88,8 +88,10 @@ export interface PlaceResult {
 export function createEmptyBoard(): Board;
 export function cloneBoard(board: Board): Board;
 export function getEmptyCells(board: Board): [number, number][];
-export function pickRandomValue(rng?: () => number): number;
-export function pickRandomPiece(rng?: () => number): CursorPiece;
+export const MAX_SPAWN_TILE: number;
+export function getSpawnWeights(board?: Board | null): number[];
+export function pickRandomValue(rng?: () => number, board?: Board | null): number;
+export function pickRandomPiece(rng?: () => number, board?: Board | null): CursorPiece;
 export function rotatePiece(piece: CursorPiece, delta?: number): CursorPiece;
 export function resolvePlacementCells(
   piece: CursorPiece,

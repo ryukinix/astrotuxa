@@ -116,6 +116,7 @@ export const App: React.FC = () => {
 
   const wsRef = useRef<WebSocket | null>(null);
   const fxTimerRef = useRef<number | null>(null);
+  const bannerTimerRef = useRef<number | null>(null);
   const boardGridRef = useRef<HTMLDivElement | null>(null);
   const lastWheelRef = useRef<number>(0);
   const mutedRef = useRef(muted);
@@ -166,13 +167,13 @@ export const App: React.FC = () => {
         placedCells,
         explosions,
         moveSeq: prev.moveSeq + 1,
-        lastBanner: banner,
+        lastBanner: banner ?? prev.lastBanner,
       }));
 
       if (fxTimerRef.current !== null) {
         window.clearTimeout(fxTimerRef.current);
       }
-      if (explosions.length > 0 || mergingTiles.length > 0 || mergedCells.length > 0 || banner) {
+      if (explosions.length > 0 || mergingTiles.length > 0 || mergedCells.length > 0) {
         const extraChainMs = Math.max(0, chainCount - 1) * 220;
         const duration = explosions.length > 0 ? 1150 + extraChainMs : 860 + extraChainMs;
         fxTimerRef.current = window.setTimeout(() => {
@@ -181,9 +182,21 @@ export const App: React.FC = () => {
             explosions: [],
             mergingTiles: [],
             mergedCells: [],
-            lastBanner: null,
           }));
         }, duration);
+      }
+
+      if (banner) {
+        if (bannerTimerRef.current !== null) {
+          window.clearTimeout(bannerTimerRef.current);
+        }
+        const bannerDuration = explosions.length > 0 ? 3400 : 2800;
+        bannerTimerRef.current = window.setTimeout(() => {
+          setFx((prev) => ({
+            ...prev,
+            lastBanner: null,
+          }));
+        }, bannerDuration);
       }
     },
     [],
@@ -337,6 +350,9 @@ export const App: React.FC = () => {
     return () => {
       if (fxTimerRef.current !== null) {
         window.clearTimeout(fxTimerRef.current);
+      }
+      if (bannerTimerRef.current !== null) {
+        window.clearTimeout(bannerTimerRef.current);
       }
     };
   }, []);
@@ -865,28 +881,30 @@ export const App: React.FC = () => {
           </section>
         )}
 
-        {fx.lastBanner && (
-          <div className="banner-slot" aria-live="polite">
-            <div className="cosmic-banner">{fx.lastBanner}</div>
-          </div>
-        )}
+        <div className="board-stage">
+          {fx.lastBanner && (
+            <div className="banner-slot" aria-live="polite">
+              <div className="cosmic-banner">{fx.lastBanner}</div>
+            </div>
+          )}
 
-        <BoardView
-          board={gameState.board}
-          boardGridRef={boardGridRef}
-          currentPiece={gameState.currentPiece}
-          cursorPos={cursorPos}
-          mergedCells={fx.mergedCells}
-          mergingTiles={fx.mergingTiles}
-          placedCells={fx.placedCells}
-          explosions={fx.explosions}
-          moveSeq={fx.moveSeq}
-          disabled={boardDisabled}
-          waitingMessage={waitingMessage}
-          onHoverCell={setCursorPos}
-          onPlace={handlePlace}
-          overlay={overlayNode}
-        />
+          <BoardView
+            board={gameState.board}
+            boardGridRef={boardGridRef}
+            currentPiece={gameState.currentPiece}
+            cursorPos={cursorPos}
+            mergedCells={fx.mergedCells}
+            mergingTiles={fx.mergingTiles}
+            placedCells={fx.placedCells}
+            explosions={fx.explosions}
+            moveSeq={fx.moveSeq}
+            disabled={boardDisabled}
+            waitingMessage={waitingMessage}
+            onHoverCell={setCursorPos}
+            onPlace={handlePlace}
+            overlay={overlayNode}
+          />
+        </div>
 
         {/* Bottom Cursor Dock (minimalist, larger piece stage, tap to rotate or drag to grid) */}
         <section className="cursor-dock cursor-dock-bottom" aria-label="Peça no cursor">

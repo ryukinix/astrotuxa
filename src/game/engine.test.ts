@@ -4,6 +4,8 @@ import {
   STAR_VALUE,
   createEmptyBoard,
   createInitialState,
+  getSpawnWeights,
+  pickRandomValue,
   placeTile,
   rotatePiece,
   resolvePlacementCells,
@@ -259,5 +261,57 @@ describe('AstroTuxa 6x6 single & double cursor placement engine', () => {
     }
     expect(isGameOver(board, single(1))).toBe(false);
     expect(isGameOver(board, dbl(1, 2))).toBe(true);
+  });
+
+  it('scales spawn probabilities proportionally to tiles currently on the board', () => {
+    const empty = createEmptyBoard();
+    const emptyWeights = getSpawnWeights(empty);
+    const emptyTotal = emptyWeights.reduce((a, b) => a + b, 0);
+    const emptyP34 = (emptyWeights[3] + emptyWeights[4]) / emptyTotal;
+    const emptyP12 = (emptyWeights[1] + emptyWeights[2]) / emptyTotal;
+
+    // Board loaded with 1s and 2s -> 1 & 2 probability rises even further
+    const board12 = createEmptyBoard();
+    let id = 1;
+    for (let c = 0; c < 6; c++) {
+      board12[0][c] = { id: id++, value: 1 };
+      board12[1][c] = { id: id++, value: 2 };
+    }
+    const w12 = getSpawnWeights(board12);
+    const t12 = w12.reduce((a, b) => a + b, 0);
+    expect((w12[1] + w12[2]) / t12).toBeGreaterThan(emptyP12);
+    expect((w12[1] + w12[2]) / t12).toBeGreaterThan(0.9);
+
+    // Board loaded with 3s and 4s -> 3 & 4 probability rises dramatically
+    const board34 = createEmptyBoard();
+    for (let c = 0; c < 6; c++) {
+      board34[0][c] = { id: id++, value: 3 };
+      board34[1][c] = { id: id++, value: 4 };
+    }
+    // Stars on the board should not corrupt weights
+    board34[2][1] = { id: id++, value: STAR_VALUE };
+
+    const w34 = getSpawnWeights(board34);
+    const t34 = w34.reduce((a, b) => a + b, 0);
+    expect((w34[3] + w34[4]) / t34).toBeGreaterThan(emptyP34);
+    expect((w34[3] + w34[4]) / t34).toBeGreaterThan(0.8);
+
+    // Tile 6 can also spawn directly and scales proportionally with 6s on the board
+    const board6 = createEmptyBoard();
+    for (let c = 0; c < 6; c++) {
+      board6[0][c] = { id: id++, value: 6 };
+    }
+    const w6 = getSpawnWeights(board6);
+    const t6 = w6.reduce((a, b) => a + b, 0);
+    expect(w6[6] / t6).toBeGreaterThan(0.65);
+
+    // Deterministic sampling across [0, 1) reflects the shifted distribution
+    let count34 = 0;
+    const samples = 200;
+    for (let i = 0; i < samples; i++) {
+      const val = pickRandomValue(() => (i + 0.5) / samples, board34);
+      if (val === 3 || val === 4) count34 += 1;
+    }
+    expect(count34 / samples).toBeGreaterThan(0.8);
   });
 });

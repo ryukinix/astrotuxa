@@ -54,33 +54,75 @@ export function getEmptyCells(board) {
   return cells;
 }
 
+export const MAX_SPAWN_TILE = 6;
+
+const BASE_SPAWN_WEIGHTS = [
+  0,    // index 0 unused
+  2.0,  // 1
+  1.2,  // 2
+  0.5,  // 3
+  0.18, // 4
+  0.06, // 5
+  0.02, // 6
+];
+
+const BOARD_PROPORTIONAL_BOOST = 1.5;
+
 /**
- * Pick a random tile value (1..5 weighted).
+ * Compute spawn weights for values 1..6 proportional to the current tiles on `board`.
+ * On an empty board (or when `board` is omitted), falls back to `BASE_SPAWN_WEIGHTS`.
+ * Returns an array indexed by tile value 1..6 (`weights[0]` is 0).
  */
-export function pickRandomValue(rng = Math.random) {
-  const r = rng();
-  if (r < 0.52) return 1;
-  if (r < 0.80) return 2;
-  if (r < 0.93) return 3;
-  if (r < 0.985) return 4;
-  return 5;
+export function getSpawnWeights(board = null) {
+  const weights = BASE_SPAWN_WEIGHTS.slice();
+  if (!board) return weights;
+
+  for (let r = 0; r < GRID_SIZE; r++) {
+    const row = board[r];
+    if (!row) continue;
+    for (let c = 0; c < GRID_SIZE; c++) {
+      const cell = row[c];
+      if (!cell) continue;
+      if (cell.value >= 1 && cell.value <= MAX_SPAWN_TILE) {
+        weights[cell.value] += BOARD_PROPORTIONAL_BOOST;
+      }
+    }
+  }
+  return weights;
+}
+
+/**
+ * Pick a random tile value (1..5) weighted proportionally to the current board tiles.
+ */
+export function pickRandomValue(rng = Math.random, board = null) {
+  const weights = getSpawnWeights(board);
+  let total = 0;
+  for (let v = 1; v <= MAX_SPAWN_TILE; v++) {
+    total += weights[v];
+  }
+  let target = rng() * total;
+  for (let v = 1; v <= MAX_SPAWN_TILE; v++) {
+    target -= weights[v];
+    if (target < 0) return v;
+  }
+  return MAX_SPAWN_TILE;
 }
 
 /**
  * Pick a random cursor piece: either single (45%) or rotatable double (55%).
  */
-export function pickRandomPiece(rng = Math.random) {
+export function pickRandomPiece(rng = Math.random, board = null) {
   const isDouble = rng() < 0.55;
   if (!isDouble) {
     return {
       kind: 'single',
-      values: [pickRandomValue(rng)],
+      values: [pickRandomValue(rng, board)],
       orientation: 0,
     };
   }
   return {
     kind: 'double',
-    values: [pickRandomValue(rng), pickRandomValue(rng)],
+    values: [pickRandomValue(rng, board), pickRandomValue(rng, board)],
     orientation: 0,
   };
 }
@@ -168,10 +210,11 @@ export function canPlacePieceAnywhere(board, piece) {
  * Create a fresh initial game state with an empty 6x6 board and current/next cursor pieces.
  */
 export function createInitialState(rng = Math.random) {
+  const board = createEmptyBoard();
   return {
-    board: createEmptyBoard(),
-    currentPiece: pickRandomPiece(rng),
-    nextPiece: pickRandomPiece(rng),
+    board,
+    currentPiece: pickRandomPiece(rng, board),
+    nextPiece: pickRandomPiece(rng, board),
     score: 0,
     moves: 0,
     supernovas: 0,
@@ -478,7 +521,7 @@ export function placeTile(state, row, col, rng = Math.random, orientationOverrid
   const totalChains = wave;
 
   const nextCurrentPiece = state.nextPiece;
-  const nextUpcomingPiece = pickRandomPiece(rng);
+  const nextUpcomingPiece = pickRandomPiece(rng, nextBoard);
   const pointsGained = mergePoints + explosionPoints;
   const gameOver = isGameOver(nextBoard, nextCurrentPiece);
 

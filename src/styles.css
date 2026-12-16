@@ -491,12 +491,24 @@ input {
   opacity: 0.88;
 }
 
-/* Banner */
+/* Board stage & floating banner (zero layout shift on the grid) */
+.board-stage {
+  position: relative;
+  width: 100%;
+}
+
 .banner-slot {
-  min-height: 24px;
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 35;
+  pointer-events: none;
   display: flex;
   align-items: center;
   justify-content: center;
+  width: max-content;
+  max-width: calc(100% - 20px);
 }
 
 .subtle-hint {
@@ -510,10 +522,13 @@ input {
   font-size: 0.82rem;
   font-weight: 700;
   color: #fff6d6;
-  background: linear-gradient(90deg, rgba(255, 79, 154, 0.35), rgba(255, 212, 82, 0.35));
-  border: 1px solid rgba(255, 212, 82, 0.6);
+  background: linear-gradient(90deg, rgba(32, 14, 54, 0.94), rgba(54, 30, 12, 0.94));
+  border: 1px solid rgba(255, 212, 82, 0.78);
   border-radius: 999px;
-  padding: 3px 14px;
+  padding: 5px 16px;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.6), 0 0 18px rgba(255, 212, 82, 0.35);
+  backdrop-filter: blur(8px);
+  white-space: nowrap;
   animation: bannerPop 260ms ease-out;
 }
 
