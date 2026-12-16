@@ -6,7 +6,9 @@ import {
   countAdjacentEmptyPairs,
   createEmptyBoard,
   createInitialState,
+  createSeededRng,
   getSpawnWeights,
+  injectDebrisTile,
   pickRandomValue,
   placeTile,
   previewPlacement,
@@ -400,5 +402,18 @@ describe('AstroTuxa 6x6 single & double cursor placement engine', () => {
     expect(bhRes.destroyedTile?.value).toBe(4);
     expect(bhRes.state.board[5][5]).toBeNull();
     expect(bhRes.state.blackHoleCharges).toBe(0);
+  });
+
+  it('produces identical piece streams with createSeededRng and injects debris on disruption', () => {
+    const s1 = createInitialState(createSeededRng(424242));
+    const s2 = createInitialState(createSeededRng(424242));
+    expect(s1.currentPiece).toEqual(s2.currentPiece);
+    expect(s1.nextPiece).toEqual(s2.nextPiece);
+
+    const disrupted = injectDebrisTile(s1, createSeededRng(99));
+    expect(disrupted.injected).toBe(true);
+    expect(disrupted.cell?.value).toBe(1);
+    const { row, col } = disrupted.cell!;
+    expect(disrupted.state.board[row][col]?.value).toBe(1);
   });
 });

@@ -161,6 +161,7 @@ wss.on('connection', (ws) => {
     if (msg.type === 'create_room') {
       removeClientFromRoom(ws);
       const mode = msg.mode === 'comp' ? 'comp' : 'coop';
+      const compFormat = msg.compFormat === 'blitz' ? 'blitz' : 'survival';
       const code = generateRoomCode();
       const name = sanitizeName(msg.name, 'Astronauta 1');
       const player = {
@@ -176,6 +177,9 @@ wss.on('connection', (ws) => {
       const room = {
         code,
         mode,
+        compFormat,
+        seed: null,
+        endsAt: null,
         players: [player],
         started: false,
         gameState: null,
@@ -188,6 +192,7 @@ wss.on('connection', (ws) => {
         type: 'room_created',
         code,
         mode,
+        compFormat,
         slot: 0,
         players: publicPlayers(room),
       });
@@ -249,6 +254,11 @@ wss.on('connection', (ws) => {
         room.gameState = createInitialState();
         room.turnIndex = 0;
         room.starterIndex = 0;
+        room.seed = null;
+        room.endsAt = null;
+      } else {
+        room.seed = Math.floor(Math.random() * 2147483647) + 1;
+        room.endsAt = room.compFormat === 'blitz' ? Date.now() + 180_000 : null;
       }
 
       for (const p of room.players) {
@@ -256,6 +266,9 @@ wss.on('connection', (ws) => {
           type: 'game_start',
           code: room.code,
           mode: room.mode,
+          compFormat: room.compFormat,
+          seed: room.seed,
+          endsAt: room.endsAt,
           slot: p.slot,
           players: publicPlayers(room),
           gameState: room.gameState,
@@ -357,6 +370,7 @@ wss.on('connection', (ws) => {
       const player = room.players.find((p) => p.ws === ws);
       if (!player) return;
 
+      const prevSupernovas = player.supernovas;
       player.score = Math.max(0, Number(msg.score) || 0);
       player.supernovas = Math.max(0, Number(msg.supernovas) || 0);
       player.moves = Math.max(0, Number(msg.moves) || 0);
@@ -367,6 +381,17 @@ wss.on('connection', (ws) => {
         type: 'comp_state',
         players: publicPlayers(room),
       });
+
+      // Supernova disruption: send 1 cosmic debris tile to the opponent!
+      if (player.supernovas > prevSupernovas) {
+        const opp = room.players.find((p) => p.ws !== ws);
+        if (opp && !opp.gameOver) {
+          send(opp.ws, {
+            type: 'comp_disruption',
+            fromName: player.name,
+          });
+        }
+      }
       return;
     }
 
@@ -388,6 +413,11 @@ wss.on('connection', (ws) => {
         room.gameState = createInitialState();
         room.starterIndex = (room.starterIndex + 1) % room.players.length;
         room.turnIndex = room.starterIndex;
+        room.seed = null;
+        room.endsAt = null;
+      } else {
+        room.seed = Math.floor(Math.random() * 2147483647) + 1;
+        room.endsAt = room.compFormat === 'blitz' ? Date.now() + 180_000 : null;
       }
 
       for (const p of room.players) {
@@ -395,6 +425,9 @@ wss.on('connection', (ws) => {
           type: 'game_start',
           code: room.code,
           mode: room.mode,
+          compFormat: room.compFormat,
+          seed: room.seed,
+          endsAt: room.endsAt,
           slot: p.slot,
           players: publicPlayers(room),
           gameState: room.gameState,

@@ -679,6 +679,47 @@ export function applyBlackHole(state, row, col) {
 }
 
 /**
+ * Deterministic 32-bit Mulberry32 PRNG for shared Competitive seeds and Daily Challenges.
+ */
+export function createSeededRng(seed) {
+  let a = (Number(seed) >>> 0) || 1;
+  return function nextRandom() {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * Competitive Supernova disruption: drop a single level-1 cosmic debris tile into a random empty cell.
+ */
+export function injectDebrisTile(state, rng = Math.random) {
+  if (state.gameOver) return { injected: false, cell: null, state };
+  const empty = getEmptyCells(state.board);
+  if (empty.length === 0) return { injected: false, cell: null, state };
+
+  const [row, col] = empty[Math.floor(rng() * empty.length)];
+  const nextBoard = cloneBoard(state.board);
+  const id = state.nextTileId;
+  nextBoard[row][col] = { id, value: 1 };
+
+  const nextState = {
+    ...state,
+    board: nextBoard,
+    nextTileId: id + 1,
+    gameOver: false,
+  };
+  nextState.gameOver = !hasAnyLegalAction(nextState);
+
+  return {
+    injected: true,
+    cell: { id, row, col, value: 1 },
+    state: nextState,
+  };
+}
+
+/**
  * Dry-run placement preview: simulates placing `piece` at `(row, col)` on `board`
  * to identify all tiles that will merge (including chains), whether a Star (★) will
  * be forged, and the exact 3x3 cells affected if a Supernova will detonate.

@@ -134,6 +134,12 @@ export function findAlignedLineCells(
   col: number,
   value: number,
 ): { row: number; col: number }[];
+export function createSeededRng(seed: number): () => number;
+export function injectDebrisTile(
+  state: GameState,
+  rng?: () => number,
+): { injected: boolean; cell: PlacedCell | null; state: GameState };
+
 export interface PlacementPreview {
   valid: boolean;
   mergingCoords: { row: number; col: number }[];

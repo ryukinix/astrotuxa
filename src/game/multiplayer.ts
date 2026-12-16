@@ -7,6 +7,7 @@ import type {
 } from '../../shared/engine.mjs';
 
 export type MultiplayerMode = 'coop' | 'comp';
+export type CompFormat = 'survival' | 'blitz';
 
 export interface RemotePlayer {
   slot: number;
@@ -37,6 +38,7 @@ export type ServerMessage =
       type: 'room_created';
       code: string;
       mode: MultiplayerMode;
+      compFormat?: CompFormat;
       slot: number;
       players: RemotePlayer[];
     }
@@ -44,6 +46,9 @@ export type ServerMessage =
       type: 'game_start';
       code: string;
       mode: MultiplayerMode;
+      compFormat?: CompFormat;
+      seed?: number | null;
+      endsAt?: number | null;
       slot: number;
       players: RemotePlayer[];
       gameState: GameState | null;
@@ -53,11 +58,15 @@ export type ServerMessage =
       type: 'coop_state';
       gameState: GameState;
       turnIndex: number;
-      lastMove: CoopLastMove;
+      lastMove?: CoopLastMove;
     }
   | {
       type: 'comp_state';
       players: RemotePlayer[];
+    }
+  | {
+      type: 'comp_disruption';
+      fromName: string;
     }
   | {
       type: 'peer_left';

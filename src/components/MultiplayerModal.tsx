@@ -1,18 +1,20 @@
 import React, { useEffect, useState } from 'react';
-import type { MultiplayerMode } from '../game/multiplayer';
+import type { CompFormat, MultiplayerMode } from '../game/multiplayer';
 import { pickRandomAstronomyName } from '../game/astronomyNames';
 
 interface MultiplayerModalProps {
   open: boolean;
   mode: MultiplayerMode;
+  compFormat: CompFormat;
   playerName: string;
   initialJoinCode?: string;
-  roomCode: string | null;
-  waitingForPeer: boolean;
-  error: string | null;
   connecting: boolean;
+  waitingForPeer: boolean;
+  roomCode: string | null;
+  error: string | null;
   onChangeName: (name: string) => void;
-  onCreateRoom: (mode: MultiplayerMode) => void;
+  onChangeCompFormat: (format: CompFormat) => void;
+  onCreateRoom: (mode: MultiplayerMode, compFormat: CompFormat) => void;
   onJoinRoom: (code: string) => void;
   onStartLocalCoop: () => void;
   onCancelRoom: () => void;
@@ -22,13 +24,15 @@ interface MultiplayerModalProps {
 export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
   open,
   mode,
+  compFormat,
   playerName,
   initialJoinCode = '',
-  roomCode,
-  waitingForPeer,
-  error,
   connecting,
+  waitingForPeer,
+  roomCode,
+  error,
   onChangeName,
+  onChangeCompFormat,
   onCreateRoom,
   onJoinRoom,
   onStartLocalCoop,
@@ -163,6 +167,25 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
               </div>
             </label>
 
+            {!isCoop && (
+              <div className="format-picker" role="group" aria-label="Formato competitivo">
+                <button
+                  type="button"
+                  className={`format-pill ${compFormat === 'survival' ? 'is-active' : ''}`}
+                  onClick={() => onChangeCompFormat('survival')}
+                >
+                  Sobrevivência
+                </button>
+                <button
+                  type="button"
+                  className={`format-pill ${compFormat === 'blitz' ? 'is-active' : ''}`}
+                  onClick={() => onChangeCompFormat('blitz')}
+                >
+                  ⚡ Blitz 3 min
+                </button>
+              </div>
+            )}
+
             {error && <div className="error-banner">{error}</div>}
 
             <div className="mp-section">
@@ -170,7 +193,7 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
                 type="button"
                 className="primary-btn full-width"
                 disabled={connecting}
-                onClick={() => onCreateRoom(mode)}
+                onClick={() => onCreateRoom(mode, compFormat)}
               >
                 {connecting ? 'Conectando...' : 'Criar sala online'}
               </button>

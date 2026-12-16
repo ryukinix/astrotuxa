@@ -3,6 +3,8 @@ import {
   GRID_SIZE,
   applyBlackHole,
   createInitialState,
+  createSeededRng,
+  injectDebrisTile,
   placeTile,
   rotatePiece,
   swapHoldPiece,
@@ -15,6 +17,7 @@ import {
 } from '../shared/engine.mjs';
 import {
   getWebSocketUrl,
+  type CompFormat,
   type MultiplayerMode,
   type RemotePlayer,
   type ServerMessage,
@@ -104,20 +107,24 @@ export const App: React.FC = () => {
   // Online Multiplayer state
   const [mpModalOpen, setMpModalOpen] = useState(false);
   const [mpModalMode, setMpModalMode] = useState<MultiplayerMode>('coop');
+  const [compFormat, setCompFormat] = useState<CompFormat>('survival');
+  const [compEndsAt, setCompEndsAt] = useState<number | null>(null);
+  const [compSecondsLeft, setCompSecondsLeft] = useState<number | null>(null);
   const [playerName, setPlayerName] = useState<string>(
     () => loadPlayerName() || pickRandomAstronomyName(),
   );
   const [initialJoinCode, setInitialJoinCode] = useState('');
+  const [connecting, setConnecting] = useState(false);
+  const [waitingForPeer, setWaitingForPeer] = useState(false);
   const [roomCode, setRoomCode] = useState<string | null>(null);
   const [mySlot, setMySlot] = useState<number>(0);
-  const [remotePlayers, setRemotePlayers] = useState<RemotePlayer[]>([]);
   const [onlineTurn, setOnlineTurn] = useState<number>(0);
-  const [waitingForPeer, setWaitingForPeer] = useState(false);
-  const [connecting, setConnecting] = useState(false);
+  const [remotePlayers, setRemotePlayers] = useState<RemotePlayer[]>([]);
   const [mpError, setMpError] = useState<string | null>(null);
   const [peerNotice, setPeerNotice] = useState<string | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
+  const rngRef = useRef<() => number>(Math.random);
   const fxTimerRef = useRef<number | null>(null);
   const bannerTimerRef = useRef<number | null>(null);
   const boardGridRef = useRef<HTMLDivElement | null>(null);
@@ -289,16 +296,27 @@ export const App: React.FC = () => {
           setMpError(null);
           setPeerNotice(null);
           setBeatRecordThisRun(false);
+          setBlackHoleMode(false);
           setCursorPos(null);
           setFx(EMPTY_FX);
 
           if (msg.mode === 'coop' && msg.gameState) {
+            rngRef.current = Math.random;
+            setCompEndsAt(null);
+            setCompSecondsLeft(null);
             setActiveMode('coop-online');
             setGameState(msg.gameState);
             setOnlineTurn(msg.turnIndex);
           } else {
+            const seeded = msg.seed ? createSeededRng(msg.seed) : Math.random;
+            rngRef.current = seeded;
+            setCompFormat(msg.compFormat === 'blitz' ? 'blitz' : 'survival');
+            setCompEndsAt(msg.endsAt ?? null);
+            setCompSecondsLeft(
+              msg.endsAt ? Math.max(0, Math.ceil((msg.endsAt - Date.now()) / 1000)) : null,
+            );
             setActiveMode('comp-online');
-            setGameState(createInitialState());
+            setGameState(createInitialState(seeded));
           }
           return;
         }
@@ -308,20 +326,41 @@ export const App: React.FC = () => {
           setOnlineTurn(msg.turnIndex);
           updateBestIfNeeded(msg.gameState.score);
           const lm = msg.lastMove;
-          triggerFx(
-            lm.mergedCells,
-            lm.mergingTiles ?? [],
-            lm.placedCells ?? [],
-            lm.explosions,
-            lm.pointsGained,
-            lm.starsCreated,
-            lm.chainCount ?? 0,
-          );
+          if (lm) {
+            triggerFx(
+              lm.mergedCells,
+              lm.mergingTiles ?? [],
+              lm.placedCells ?? [],
+              lm.explosions,
+              lm.pointsGained,
+              lm.starsCreated,
+              lm.chainCount ?? 0,
+            );
+          }
           return;
         }
 
         if (msg.type === 'comp_state') {
           setRemotePlayers(msg.players);
+          return;
+        }
+
+        if (msg.type === 'comp_disruption') {
+          setGameState((prev) => {
+            const res = injectDebrisTile(prev, rngRef.current);
+            return res.injected ? res.state : prev;
+          });
+          playMoveSound(mutedRef.current);
+          setFx((prev) => ({
+            ...prev,
+            lastBanner: `☄️ Supernova de ${msg.fromName}! +1 bloco`,
+          }));
+          if (bannerTimerRef.current !== null) {
+            window.clearTimeout(bannerTimerRef.current);
+          }
+          bannerTimerRef.current = window.setTimeout(() => {
+            setFx((prev) => ({ ...prev, lastBanner: null }));
+          }, 2600);
           return;
         }
 
@@ -396,7 +435,7 @@ export const App: React.FC = () => {
 
       if (gameState.gameOver) return;
 
-      const result = placeTile(gameState, row, col);
+      const result = placeTile(gameState, row, col, rngRef.current);
       if (!result.placed) return;
 
       setGameState(result.state);
@@ -459,7 +498,7 @@ export const App: React.FC = () => {
       }
       return;
     }
-    const res = swapHoldPiece(gameState);
+    const res = swapHoldPiece(gameState, rngRef.current);
     if (!res.swapped) return;
     setBlackHoleMode(false);
     setGameState(res.state);
@@ -587,8 +626,45 @@ export const App: React.FC = () => {
     rulesOpen,
   ]);
 
+  // Competitive Blitz 3-min countdown timer
+  useEffect(() => {
+    if (activeMode !== 'comp-online' || !compEndsAt) {
+      setCompSecondsLeft(null);
+      return;
+    }
+    const tick = () => {
+      const rem = Math.max(0, Math.ceil((compEndsAt - Date.now()) / 1000));
+      setCompSecondsLeft(rem);
+      if (rem === 0) {
+        setGameState((prev) => {
+          if (prev.gameOver) return prev;
+          if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+            wsRef.current.send(
+              JSON.stringify({
+                type: 'comp_progress',
+                score: prev.score,
+                supernovas: prev.supernovas,
+                moves: prev.moves,
+                gameOver: true,
+                lastEvent: 'Tempo esgotado!',
+              }),
+            );
+          }
+          return { ...prev, gameOver: true };
+        });
+      }
+    };
+    tick();
+    const id = window.setInterval(tick, 500);
+    return () => window.clearInterval(id);
+  }, [activeMode, compEndsAt]);
+
   const startSolo = () => {
     closeSocket();
+    rngRef.current = Math.random;
+    setCompEndsAt(null);
+    setCompSecondsLeft(null);
+    setBlackHoleMode(false);
     setActiveMode('solo');
     setGameState(createInitialState());
     setBeatRecordThisRun(false);
@@ -611,7 +687,7 @@ export const App: React.FC = () => {
     savePlayerName(name);
   };
 
-  const handleCreateRoom = (mode: MultiplayerMode) => {
+  const handleCreateRoom = (mode: MultiplayerMode, format: CompFormat) => {
     const cleanName = playerName.trim() || pickRandomAstronomyName();
     setPlayerName(cleanName);
     savePlayerName(cleanName);
@@ -620,6 +696,7 @@ export const App: React.FC = () => {
         JSON.stringify({
           type: 'create_room',
           mode,
+          compFormat: format,
           name: cleanName,
         }),
       );
@@ -937,6 +1014,12 @@ export const App: React.FC = () => {
               >
                 {compDiff > 0 ? `+${compDiff}` : compDiff === 0 ? 'EMPATE' : compDiff}
               </span>
+              {compSecondsLeft !== null && (
+                <span className={`blitz-timer ${compSecondsLeft <= 20 ? 'is-urgent' : ''}`}>
+                  ⏱ {Math.floor(compSecondsLeft / 60)}:
+                  {String(compSecondsLeft % 60).padStart(2, '0')}
+                </span>
+              )}
               {roomCode && <span className="comp-room">Sala {roomCode}</span>}
             </div>
             <div className="comp-player comp-opponent">
@@ -1072,6 +1155,7 @@ export const App: React.FC = () => {
       <MultiplayerModal
         open={mpModalOpen}
         mode={mpModalMode}
+        compFormat={compFormat}
         playerName={playerName}
         initialJoinCode={initialJoinCode}
         roomCode={roomCode}
@@ -1079,6 +1163,7 @@ export const App: React.FC = () => {
         error={mpError}
         connecting={connecting}
         onChangeName={handleNameChange}
+        onChangeCompFormat={setCompFormat}
         onCreateRoom={handleCreateRoom}
         onJoinRoom={handleJoinRoom}
         onStartLocalCoop={handleStartLocalCoop}

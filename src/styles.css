@@ -1583,6 +1583,47 @@ input {
   padding: 8px 12px;
 }
 
+.format-picker {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.format-pill {
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(132, 168, 255, 0.26);
+  background: rgba(14, 22, 46, 0.8);
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease, color 140ms ease;
+}
+
+.format-pill.is-active {
+  color: #fff6d6;
+  border-color: rgba(255, 212, 82, 0.78);
+  background: linear-gradient(135deg, rgba(64, 40, 18, 0.85), rgba(32, 22, 64, 0.9));
+}
+
+.blitz-timer {
+  font-family: 'Orbitron', sans-serif;
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--accent-cyan);
+  background: rgba(10, 18, 42, 0.82);
+  border: 1px solid rgba(77, 226, 255, 0.35);
+  border-radius: 999px;
+  padding: 2px 8px;
+}
+
+.blitz-timer.is-urgent {
+  color: #ffd6dc;
+  border-color: rgba(255, 79, 114, 0.85);
+  background: rgba(68, 12, 24, 0.9);
+}
+
 .shuffle-name-btn {
   width: 42px;
   height: 42px;
