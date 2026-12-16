@@ -30,9 +30,11 @@ interface BoardViewProps {
   explosions: SupernovaEvent[];
   moveSeq: number;
   disabled?: boolean;
+  blackHoleMode?: boolean;
   waitingMessage?: string | null;
   onHoverCell: (pos: CursorPos | null) => void;
   onPlace: (row: number, col: number) => void;
+  onBlackHoleTarget?: (row: number, col: number) => void;
   overlay?: React.ReactNode;
 }
 
@@ -47,9 +49,11 @@ export const BoardView: React.FC<BoardViewProps> = ({
   explosions,
   moveSeq,
   disabled = false,
+  blackHoleMode = false,
   waitingMessage = null,
   onHoverCell,
   onPlace,
+  onBlackHoleTarget,
   overlay,
 }) => {
   const internalGridRef = useRef<HTMLDivElement | null>(null);
@@ -76,12 +80,12 @@ export const BoardView: React.FC<BoardViewProps> = ({
 
   // Resolve 1 or 2 preview cells for the current single/double cursor piece.
   const previewCells = useMemo(() => {
-    if (disabled || !cursorPos) return null;
+    if (disabled || blackHoleMode || !cursorPos) return null;
     const resolved = resolvePlacementCells(currentPiece, cursorPos.row, cursorPos.col);
     if (!resolved) return null;
     const allEmpty = resolved.every((c) => board[c.row][c.col] === null);
     return { cells: resolved, valid: allEmpty };
-  }, [board, currentPiece, cursorPos, disabled]);
+  }, [board, currentPiece, cursorPos, disabled, blackHoleMode]);
 
   const previewKeySet = new Set(
     previewCells?.valid ? previewCells.cells.map((c) => `${c.row},${c.col}`) : [],
@@ -137,6 +141,26 @@ export const BoardView: React.FC<BoardViewProps> = ({
   const resolveAtPoint = (clientX: number, clientY: number) => {
     const gridEl = gridRef.current;
     if (!gridEl) return null;
+    if (blackHoleMode) {
+      const rect = gridEl.getBoundingClientRect();
+      if (
+        clientX < rect.left ||
+        clientX > rect.right ||
+        clientY < rect.top ||
+        clientY > rect.bottom
+      ) {
+        return null;
+      }
+      const col = Math.min(
+        GRID_SIZE - 1,
+        Math.max(0, Math.floor(((clientX - rect.left) / rect.width) * GRID_SIZE)),
+      );
+      const row = Math.min(
+        GRID_SIZE - 1,
+        Math.max(0, Math.floor(((clientY - rect.top) / rect.height) * GRID_SIZE)),
+      );
+      return { anchor: { row, col }, valid: board[row][col] !== null };
+    }
     return resolvePointerTarget(gridEl.getBoundingClientRect(), clientX, clientY, currentPiece, board);
   };
 
@@ -177,7 +201,11 @@ export const BoardView: React.FC<BoardViewProps> = ({
     if (target) {
       suppressClickRef.current = true;
       e.preventDefault();
-      onPlace(target.row, target.col);
+      if (blackHoleMode && onBlackHoleTarget) {
+        onBlackHoleTarget(target.row, target.col);
+      } else {
+        onPlace(target.row, target.col);
+      }
       window.setTimeout(() => {
         suppressClickRef.current = false;
       }, 300);
@@ -194,14 +222,18 @@ export const BoardView: React.FC<BoardViewProps> = ({
     if (disabled || suppressClickRef.current) return;
     const snap = resolveAtPoint(e.clientX, e.clientY);
     if (snap && snap.valid) {
-      onPlace(snap.anchor.row, snap.anchor.col);
+      if (blackHoleMode && onBlackHoleTarget) {
+        onBlackHoleTarget(snap.anchor.row, snap.anchor.col);
+      } else {
+        onPlace(snap.anchor.row, snap.anchor.col);
+      }
     }
   };
 
   return (
     <div
       className={`board-shell ${explosions.length > 0 ? 'board-shake' : ''} ${
-        isDanger ? 'board-danger' : ''
+        blackHoleMode ? 'board-blackhole-mode' : isDanger ? 'board-danger' : ''
       } ${disabled ? 'board-locked' : ''}`}
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
@@ -315,18 +347,22 @@ export const BoardView: React.FC<BoardViewProps> = ({
             const isPlaced = placedIdSet.has(t.id) && !mergedInfo;
             const isPreviewMerge = alignHintSet.has(key);
             const isPreviewBlast = supernovaPreviewSet.has(key);
+            const isBlackHoleTarget =
+              blackHoleMode && cursorPos?.row === t.row && cursorPos?.col === t.col;
 
             return (
               <div
                 key={t.id}
                 className={`tile-slot ${mergedInfo ? 'tile-slot-merged' : ''} ${
-                  isPreviewBlast
-                    ? 'tile-preview-supernova'
-                    : isPreviewMerge
-                      ? willFormStarPreview
-                        ? 'tile-preview-star'
-                        : 'tile-preview-merge'
-                      : ''
+                  isBlackHoleTarget
+                    ? 'tile-blackhole-target'
+                    : isPreviewBlast
+                      ? 'tile-preview-supernova'
+                      : isPreviewMerge
+                        ? willFormStarPreview
+                          ? 'tile-preview-star'
+                          : 'tile-preview-merge'
+                        : ''
                 }`}
                 style={
                   {

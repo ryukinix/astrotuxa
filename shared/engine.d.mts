@@ -1,8 +1,9 @@
-export const GRID_SIZE: 6;
-export const MAX_NUMBER_TILE: 6;
-export const STAR_VALUE: 7;
-export const SUPERNOVA_MULTIPLIER: 7;
-export const MIN_ALIGN_COUNT: 3;
+export const GRID_SIZE: number;
+export const MAX_NUMBER_TILE: number;
+export const STAR_VALUE: number;
+export const SUPERNOVA_MULTIPLIER: number;
+export const MIN_ALIGN_COUNT: number;
+export const MAX_BLACK_HOLE_CHARGES: number;
 
 export interface Tile {
   id: number;
@@ -23,6 +24,9 @@ export interface GameState {
   board: Board;
   currentPiece: CursorPiece;
   nextPiece: CursorPiece;
+  heldPiece?: CursorPiece | null;
+  holdUsedThisTurn?: boolean;
+  blackHoleCharges?: number;
   score: number;
   moves: number;
   supernovas: number;
@@ -109,7 +113,21 @@ export function canPlaceAt(
 ): boolean;
 export function canPlacePieceAnywhere(board: Board, piece: CursorPiece): boolean;
 export function createInitialState(rng?: () => number): GameState;
+export function hasAnyLegalAction(state: GameState): boolean;
 export function isGameOver(board: Board, piece?: CursorPiece): boolean;
+export function swapHoldPiece(
+  state: GameState,
+  rng?: () => number,
+): { swapped: boolean; state: GameState };
+export function applyBlackHole(
+  state: GameState,
+  row: number,
+  col: number,
+): {
+  used: boolean;
+  destroyedTile: { id: number; value: number; row: number; col: number } | null;
+  state: GameState;
+};
 export function findAlignedLineCells(
   board: Board,
   row: number,

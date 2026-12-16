@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   GRID_SIZE,
+  applyBlackHole,
   createInitialState,
   placeTile,
   rotatePiece,
+  swapHoldPiece,
   type CellCoord,
   type CursorPiece,
   type GameState,
@@ -88,6 +90,7 @@ export const App: React.FC = () => {
   const [activeMode, setActiveMode] = useState<ActiveMode>('solo');
   const [gameState, setGameState] = useState<GameState>(() => createInitialState());
   const [cursorPos, setCursorPos] = useState<CursorPos | null>(null);
+  const [blackHoleMode, setBlackHoleMode] = useState(false);
   const [dragOverlay, setDragOverlay] = useState<{ x: number; y: number } | null>(null);
   const [bestScore, setBestScore] = useState<number>(() => loadBestScore());
   const [beatRecordThisRun, setBeatRecordThisRun] = useState(false);
@@ -447,6 +450,46 @@ export const App: React.FC = () => {
     ],
   );
 
+  const handleHold = useCallback(() => {
+    if (mpModalOpen || rulesOpen || gameState.gameOver || gameState.holdUsedThisTurn) return;
+    if (activeMode === 'coop-online') {
+      if (onlineTurn !== mySlot || peerNotice) return;
+      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+        wsRef.current.send(JSON.stringify({ type: 'coop_hold' }));
+      }
+      return;
+    }
+    const res = swapHoldPiece(gameState);
+    if (!res.swapped) return;
+    setBlackHoleMode(false);
+    setGameState(res.state);
+    playMoveSound(mutedRef.current);
+  }, [activeMode, gameState, mpModalOpen, mySlot, onlineTurn, peerNotice, rulesOpen]);
+
+  const handleBlackHoleTarget = useCallback(
+    (row: number, col: number) => {
+      if (mpModalOpen || rulesOpen || gameState.gameOver) return;
+      if ((gameState.blackHoleCharges ?? 0) <= 0) {
+        setBlackHoleMode(false);
+        return;
+      }
+      if (activeMode === 'coop-online') {
+        if (onlineTurn !== mySlot || peerNotice) return;
+        if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+          wsRef.current.send(JSON.stringify({ type: 'coop_black_hole', row, col }));
+          setBlackHoleMode(false);
+        }
+        return;
+      }
+      const res = applyBlackHole(gameState, row, col);
+      if (!res.used) return;
+      setBlackHoleMode(false);
+      setGameState(res.state);
+      playSupernovaSound(mutedRef.current);
+    },
+    [activeMode, gameState, mpModalOpen, mySlot, onlineTurn, peerNotice, rulesOpen],
+  );
+
   // Keyboard cursor navigation (Arrow keys / WASD) + Enter/Space to fix piece
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -479,15 +522,40 @@ export const App: React.FC = () => {
         return;
       }
 
+      if (e.key === 'h' || e.key === 'H') {
+        e.preventDefault();
+        handleHold();
+        return;
+      }
+
+      if (e.key === 'Escape' && blackHoleMode) {
+        e.preventDefault();
+        setBlackHoleMode(false);
+        return;
+      }
+
       if ((e.key === 'Enter' || e.key === ' ') && cursorPos) {
         e.preventDefault();
-        handlePlace(cursorPos.row, cursorPos.col);
+        if (blackHoleMode) {
+          handleBlackHoleTarget(cursorPos.row, cursorPos.col);
+        } else {
+          handlePlace(cursorPos.row, cursorPos.col);
+        }
       }
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [cursorPos, handlePlace, handleRotate, mpModalOpen, rulesOpen]);
+  }, [
+    blackHoleMode,
+    cursorPos,
+    handleBlackHoleTarget,
+    handleHold,
+    handlePlace,
+    handleRotate,
+    mpModalOpen,
+    rulesOpen,
+  ]);
 
   // Mouse wheel rotation for double pieces (scroll down = clockwise, scroll up = counter-clockwise)
   useEffect(() => {
@@ -899,15 +967,35 @@ export const App: React.FC = () => {
             explosions={fx.explosions}
             moveSeq={fx.moveSeq}
             disabled={boardDisabled}
+            blackHoleMode={blackHoleMode}
             waitingMessage={waitingMessage}
             onHoverCell={setCursorPos}
             onPlace={handlePlace}
+            onBlackHoleTarget={handleBlackHoleTarget}
             overlay={overlayNode}
           />
         </div>
 
-        {/* Bottom Cursor Dock (minimalist, larger piece stage, tap to rotate or drag to grid) */}
+        {/* Bottom Cursor Dock: Orbit (Hold) | Current Cursor Piece | Next + Black Hole */}
         <section className="cursor-dock cursor-dock-bottom" aria-label="Peça no cursor">
+          <button
+            type="button"
+            className={`tactical-slot orbit-btn ${gameState.holdUsedThisTurn ? 'is-used' : ''}`}
+            onClick={handleHold}
+            disabled={boardDisabled || Boolean(gameState.holdUsedThisTurn)}
+            title="Órbita: guardar ou trocar a peça atual (1× por jogada, tecla H)"
+            aria-label="Órbita: guardar ou trocar peça"
+          >
+            <span className="cursor-tag">ÓRBITA</span>
+            <div className="cursor-next-stage">
+              {gameState.heldPiece ? (
+                <CursorPiecePreview piece={gameState.heldPiece} compact />
+              ) : (
+                <span className="orbit-empty" aria-hidden="true">◎</span>
+              )}
+            </div>
+          </button>
+
           <button
             type="button"
             className={`cursor-rotate-btn is-draggable ${isDouble ? 'is-rotatable' : ''} ${
@@ -933,11 +1021,30 @@ export const App: React.FC = () => {
             </div>
           </button>
 
-          <div className="cursor-next-group">
-            <span className="cursor-tag">PRÓXIMA</span>
-            <div className="cursor-next-stage">
-              <CursorPiecePreview piece={gameState.nextPiece} compact />
+          <div className="cursor-side-stack">
+            <div className="cursor-next-group">
+              <span className="cursor-tag">PRÓXIMA</span>
+              <div className="cursor-next-stage">
+                <CursorPiecePreview piece={gameState.nextPiece} compact />
+              </div>
             </div>
+            <button
+              type="button"
+              className={`blackhole-btn ${(gameState.blackHoleCharges ?? 0) > 0 ? 'has-charge' : ''} ${
+                blackHoleMode ? 'is-armed' : ''
+              }`}
+              onClick={() => {
+                if ((gameState.blackHoleCharges ?? 0) > 0) {
+                  setBlackHoleMode((prev) => !prev);
+                }
+              }}
+              disabled={boardDisabled || (gameState.blackHoleCharges ?? 0) <= 0}
+              title="Buraco Negro: ganhe 1 carga por Supernova (máx. 2) para vaporizar qualquer peça"
+              aria-label={`Buraco Negro (${gameState.blackHoleCharges ?? 0} cargas)`}
+            >
+              <span className="bh-icon" aria-hidden="true">🕳️</span>
+              <span className="bh-count">×{gameState.blackHoleCharges ?? 0}</span>
+            </button>
           </div>
         </section>
 

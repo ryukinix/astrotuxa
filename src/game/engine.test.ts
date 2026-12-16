@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   GRID_SIZE,
   STAR_VALUE,
+  applyBlackHole,
   countAdjacentEmptyPairs,
   createEmptyBoard,
   createInitialState,
@@ -11,6 +12,7 @@ import {
   previewPlacement,
   rotatePiece,
   resolvePlacementCells,
+  swapHoldPiece,
   isGameOver,
   type CursorPiece,
   type GameState,
@@ -366,5 +368,37 @@ describe('AstroTuxa 6x6 single & double cursor placement engine', () => {
     // Block (1,1) -> only (0,0)-(0,1) and (0,0)-(1,0) remain -> 2 pairs (danger zone!)
     almostFull[1][1] = { id: id++, value: 2 };
     expect(countAdjacentEmptyPairs(almostFull)).toBe(2);
+  });
+
+  it('supports Orbit (Hold) once per turn and Black Hole charges earned from Supernovas', () => {
+    // 1. Orbit (Hold) stores current piece and promotes next piece, usable once per turn
+    const gridEmpty = Array.from({ length: 6 }, () => Array<number | null>(6).fill(null));
+    const st0 = makeState(gridEmpty, single(1), dbl(2, 3));
+    const hold1 = swapHoldPiece(st0, () => 0.1);
+    expect(hold1.swapped).toBe(true);
+    expect(hold1.state.heldPiece?.values).toEqual([1]);
+    expect(hold1.state.currentPiece.values).toEqual([2, 3]);
+    expect(hold1.state.holdUsedThisTurn).toBe(true);
+
+    // Second hold in the same turn is blocked
+    const holdAgain = swapHoldPiece(hold1.state, () => 0.1);
+    expect(holdAgain.swapped).toBe(false);
+
+    // 2. Supernova awards +1 Black Hole charge (capped at 2) and Black Hole vaporizes a tile
+    const gridSup = Array.from({ length: 6 }, () => Array<number | null>(6).fill(null));
+    gridSup[2][1] = 6;
+    gridSup[2][2] = 6;
+    gridSup[1][3] = STAR_VALUE;
+    gridSup[5][5] = 4; // outside 3x3 blast
+    const supRes = placeTile(makeState(gridSup, single(6), single(1)), 2, 3, () => 0.9);
+    expect(supRes.explosions.length).toBe(1);
+    expect(supRes.state.blackHoleCharges).toBe(1);
+    expect(supRes.state.holdUsedThisTurn).toBe(false);
+
+    const bhRes = applyBlackHole(supRes.state, 5, 5);
+    expect(bhRes.used).toBe(true);
+    expect(bhRes.destroyedTile?.value).toBe(4);
+    expect(bhRes.state.board[5][5]).toBeNull();
+    expect(bhRes.state.blackHoleCharges).toBe(0);
   });
 });

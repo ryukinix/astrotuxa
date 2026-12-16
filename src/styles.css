@@ -476,8 +476,101 @@ input {
   align-items: center;
   gap: 5px;
   flex-shrink: 0;
+}
+
+.cursor-side-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
   padding-left: 12px;
   border-left: 1px solid rgba(132, 168, 255, 0.14);
+}
+
+.tactical-slot.orbit-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 8px;
+  border-radius: 12px;
+  border: 1px solid rgba(77, 226, 255, 0.34);
+  background: rgba(14, 24, 52, 0.85);
+  color: var(--text-main);
+  cursor: pointer;
+  transition: transform 110ms ease, border-color 140ms ease, opacity 140ms ease;
+}
+
+.tactical-slot.orbit-btn:hover:not(:disabled) {
+  border-color: var(--accent-cyan);
+  background: rgba(20, 36, 76, 0.92);
+}
+
+.tactical-slot.orbit-btn:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+.tactical-slot.orbit-btn.is-used,
+.tactical-slot.orbit-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.orbit-empty {
+  font-size: 1.3rem;
+  color: rgba(132, 168, 255, 0.45);
+  line-height: 1;
+}
+
+.blackhole-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(139, 92, 246, 0.3);
+  background: rgba(18, 16, 42, 0.82);
+  color: var(--text-muted);
+  font-family: 'Orbitron', sans-serif;
+  font-size: 0.72rem;
+  font-weight: 700;
+  cursor: not-allowed;
+  opacity: 0.48;
+  transition: transform 110ms ease, border-color 140ms ease, box-shadow 140ms ease, opacity 140ms ease;
+}
+
+.blackhole-btn.has-charge {
+  opacity: 1;
+  cursor: pointer;
+  color: #e9d5ff;
+  border-color: rgba(192, 132, 252, 0.78);
+  background: linear-gradient(135deg, rgba(64, 22, 114, 0.9), rgba(24, 14, 58, 0.92));
+  box-shadow: 0 0 12px rgba(168, 85, 247, 0.35);
+}
+
+.blackhole-btn.is-armed {
+  border-color: #f0abfc;
+  background: linear-gradient(135deg, rgba(126, 34, 206, 0.95), rgba(59, 7, 100, 0.95));
+  box-shadow: 0 0 18px rgba(217, 70, 239, 0.7);
+  transform: scale(1.05);
+}
+
+.board-blackhole-mode {
+  border-color: rgba(192, 132, 252, 0.92) !important;
+  box-shadow:
+    0 18px 42px rgba(0, 0, 0, 0.55),
+    0 0 26px rgba(168, 85, 247, 0.5),
+    inset 0 0 32px rgba(147, 51, 234, 0.22);
+  cursor: crosshair;
+}
+
+.tile-blackhole-target .tile {
+  box-shadow:
+    0 0 0 2.5px #f0abfc,
+    0 0 24px rgba(192, 132, 252, 0.95);
+  filter: hue-rotate(30deg) brightness(1.18);
+  transform: scale(0.92);
 }
 
 .cursor-next-stage {

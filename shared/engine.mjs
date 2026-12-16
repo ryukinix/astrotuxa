@@ -19,6 +19,7 @@ export const MAX_NUMBER_TILE = 6;
 export const STAR_VALUE = 7;
 export const SUPERNOVA_MULTIPLIER = 7;
 export const MIN_ALIGN_COUNT = 3;
+export const MAX_BLACK_HOLE_CHARGES = 2;
 
 const ORIENTATION_OFFSETS = [
   [0, 1],  // 0: right  ([a][b])
@@ -236,12 +237,34 @@ export function createInitialState(rng = Math.random) {
     board,
     currentPiece: pickRandomPiece(rng, board),
     nextPiece: pickRandomPiece(rng, board),
+    heldPiece: null,
+    holdUsedThisTurn: false,
+    blackHoleCharges: 0,
     score: 0,
     moves: 0,
     supernovas: 0,
     gameOver: false,
     nextTileId: 1,
   };
+}
+
+/**
+ * Return true if the player has at least one legal move (placement, Orbit swap, or Black Hole).
+ */
+export function hasAnyLegalAction(state) {
+  if (canPlacePieceAnywhere(state.board, state.currentPiece)) return true;
+  if ((state.blackHoleCharges ?? 0) > 0) {
+    for (let r = 0; r < GRID_SIZE; r++) {
+      for (let c = 0; c < GRID_SIZE; c++) {
+        if (state.board[r][c] !== null) return true;
+      }
+    }
+  }
+  if (!state.holdUsedThisTurn) {
+    const candidate = state.heldPiece ?? state.nextPiece;
+    if (candidate && canPlacePieceAnywhere(state.board, candidate)) return true;
+  }
+  return false;
 }
 
 /**
@@ -544,21 +567,29 @@ export function placeTile(state, row, col, rng = Math.random, orientationOverrid
   const nextCurrentPiece = state.nextPiece;
   const nextUpcomingPiece = pickRandomPiece(rng, nextBoard);
   const pointsGained = mergePoints + explosionPoints;
-  const gameOver = isGameOver(nextBoard, nextCurrentPiece);
+  const nextBlackHoleCharges = Math.min(
+    MAX_BLACK_HOLE_CHARGES,
+    (state.blackHoleCharges ?? 0) + explosions.length,
+  );
+  const heldPiece = state.heldPiece ?? null;
 
-  const nextState = {
+  const draftState = {
     board: nextBoard,
     currentPiece: nextCurrentPiece,
     nextPiece: nextUpcomingPiece,
+    heldPiece,
+    holdUsedThisTurn: false,
+    blackHoleCharges: nextBlackHoleCharges,
     score: state.score + pointsGained,
     moves: state.moves + 1,
     supernovas: state.supernovas + explosions.length,
-    gameOver,
+    gameOver: false,
     nextTileId,
   };
+  draftState.gameOver = !hasAnyLegalAction(draftState);
 
   return {
-    state: nextState,
+    state: draftState,
     placed: true,
     placedCells,
     pointsGained,
@@ -569,6 +600,81 @@ export function placeTile(state, row, col, rng = Math.random, orientationOverrid
     explosions,
     starsCreated,
     chainCount: totalChains,
+  };
+}
+
+/**
+ * Orbit (Hold): store currentPiece and swap in heldPiece (or nextPiece if Orbit is empty).
+ * Usable once per turn without consuming the turn.
+ */
+export function swapHoldPiece(state, rng = Math.random) {
+  if (state.gameOver || state.holdUsedThisTurn) {
+    return { swapped: false, state };
+  }
+
+  const storedPiece = { ...state.currentPiece, orientation: 0 };
+  let nextCurrentPiece;
+  let nextUpcomingPiece;
+
+  if (state.heldPiece) {
+    nextCurrentPiece = { ...state.heldPiece, orientation: 0 };
+    nextUpcomingPiece = state.nextPiece;
+  } else {
+    nextCurrentPiece = state.nextPiece;
+    nextUpcomingPiece = pickRandomPiece(rng, state.board);
+  }
+
+  const nextState = {
+    ...state,
+    currentPiece: nextCurrentPiece,
+    nextPiece: nextUpcomingPiece,
+    heldPiece: storedPiece,
+    holdUsedThisTurn: true,
+    blackHoleCharges: state.blackHoleCharges ?? 0,
+    gameOver: false,
+  };
+  nextState.gameOver = !hasAnyLegalAction(nextState);
+
+  return { swapped: true, state: nextState };
+}
+
+/**
+ * Black Hole: consume 1 charge (earned from Supernovas, max 2) to vaporize any single tile on the board.
+ */
+export function applyBlackHole(state, row, col) {
+  const charges = state.blackHoleCharges ?? 0;
+  if (
+    state.gameOver ||
+    charges <= 0 ||
+    row < 0 ||
+    row >= GRID_SIZE ||
+    col < 0 ||
+    col >= GRID_SIZE
+  ) {
+    return { used: false, destroyedTile: null, state };
+  }
+  const target = state.board[row][col];
+  if (!target) {
+    return { used: false, destroyedTile: null, state };
+  }
+
+  const nextBoard = cloneBoard(state.board);
+  nextBoard[row][col] = null;
+
+  const nextState = {
+    ...state,
+    board: nextBoard,
+    blackHoleCharges: charges - 1,
+    heldPiece: state.heldPiece ?? null,
+    holdUsedThisTurn: Boolean(state.holdUsedThisTurn),
+    gameOver: false,
+  };
+  nextState.gameOver = !hasAnyLegalAction(nextState);
+
+  return {
+    used: true,
+    destroyedTile: { id: target.id, value: target.value, row, col },
+    state: nextState,
   };
 }
 
