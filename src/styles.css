@@ -1806,3 +1806,28 @@ input {
     height: 31px;
   }
 }
+
+/* Desktop maximized viewport utilization (mobile layout untouched) */
+@media (min-width: 768px) {
+  .app-shell {
+    align-items: center;
+    padding: 12px 24px;
+  }
+
+  .game-column {
+    max-width: clamp(420px, calc(100dvh - 372px), 760px);
+    gap: 10px;
+  }
+
+  .board-shell {
+    --tile-gap: clamp(6px, 0.9vh, 10px);
+  }
+
+  .tile-label {
+    font-size: clamp(1.35rem, 2.8vh, 2.25rem);
+  }
+
+  .tile-star .tile-label {
+    font-size: clamp(1.6rem, 3.3vh, 2.7rem);
+  }
+}
