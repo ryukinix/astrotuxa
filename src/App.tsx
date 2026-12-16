@@ -33,12 +33,18 @@ import {
 import { playMergeSound, playMoveSound, playSupernovaSound } from './game/sound';
 import { resolvePointerTarget } from './game/placementSnap';
 import { pickRandomAstronomyName } from './game/astronomyNames';
+import {
+  buildShareSummary,
+  getDailyChallengeInfo,
+  loadDailyBest,
+  saveDailyBest,
+} from './game/daily';
 import { BoardView, type CursorPos } from './components/BoardView';
 import { TileView } from './components/TileView';
 import { MultiplayerModal } from './components/MultiplayerModal';
 import { RulesModal } from './components/RulesModal';
 
-type ActiveMode = 'solo' | 'coop-local' | 'coop-online' | 'comp-online';
+type ActiveMode = 'solo' | 'daily' | 'coop-local' | 'coop-online' | 'comp-online';
 
 interface FxState {
   mergedCells: CellCoord[];
@@ -96,6 +102,11 @@ export const App: React.FC = () => {
   const [blackHoleMode, setBlackHoleMode] = useState(false);
   const [dragOverlay, setDragOverlay] = useState<{ x: number; y: number } | null>(null);
   const [bestScore, setBestScore] = useState<number>(() => loadBestScore());
+  const [dailyInfo] = useState(() => getDailyChallengeInfo());
+  const [dailyBest, setDailyBest] = useState<number>(() =>
+    loadDailyBest(getDailyChallengeInfo().dateKey),
+  );
+  const [shareCopied, setShareCopied] = useState(false);
   const [beatRecordThisRun, setBeatRecordThisRun] = useState(false);
   const [fx, setFx] = useState<FxState>(EMPTY_FX);
   const [muted, setMuted] = useState<boolean>(() => loadMuted());
@@ -132,15 +143,21 @@ export const App: React.FC = () => {
   const mutedRef = useRef(muted);
   mutedRef.current = muted;
 
-  const updateBestIfNeeded = useCallback((score: number) => {
-    setBestScore((prev) => {
-      if (score > prev) {
-        setBeatRecordThisRun(true);
-        return saveBestScore(score);
+  const updateBestIfNeeded = useCallback(
+    (score: number) => {
+      setBestScore((prev) => {
+        if (score > prev) {
+          setBeatRecordThisRun(true);
+          return saveBestScore(score);
+        }
+        return prev;
+      });
+      if (activeMode === 'daily') {
+        setDailyBest((prev) => (score > prev ? saveDailyBest(dailyInfo.dateKey, score) : prev));
       }
-      return prev;
-    });
-  }, []);
+    },
+    [activeMode, dailyInfo.dateKey],
+  );
 
   const triggerFx = useCallback(
     (
@@ -665,11 +682,44 @@ export const App: React.FC = () => {
     setCompEndsAt(null);
     setCompSecondsLeft(null);
     setBlackHoleMode(false);
+    setShareCopied(false);
     setActiveMode('solo');
     setGameState(createInitialState());
     setBeatRecordThisRun(false);
     setCursorPos(null);
     setFx(EMPTY_FX);
+  };
+
+  const startDaily = () => {
+    closeSocket();
+    const seeded = createSeededRng(dailyInfo.seed);
+    rngRef.current = seeded;
+    setCompEndsAt(null);
+    setCompSecondsLeft(null);
+    setBlackHoleMode(false);
+    setShareCopied(false);
+    setActiveMode('daily');
+    setGameState(createInitialState(seeded));
+    setBeatRecordThisRun(false);
+    setCursorPos(null);
+    setFx(EMPTY_FX);
+  };
+
+  const handleShareResult = async () => {
+    const text = buildShareSummary({
+      isDaily: activeMode === 'daily',
+      dayNumber: dailyInfo.dayNumber,
+      score: gameState.score,
+      supernovas: gameState.supernovas,
+      moves: gameState.moves,
+    });
+    try {
+      await navigator.clipboard.writeText(text);
+      setShareCopied(true);
+      window.setTimeout(() => setShareCopied(false), 2200);
+    } catch {
+      // Fallback: ignore if clipboard API unavailable
+    }
   };
 
   const openMultiplayerModal = (mode: MultiplayerMode) => {
@@ -739,6 +789,14 @@ export const App: React.FC = () => {
       return;
     }
 
+    if (activeMode === 'daily') {
+      startDaily();
+      return;
+    }
+
+    rngRef.current = Math.random;
+    setBlackHoleMode(false);
+    setShareCopied(false);
     setGameState(createInitialState());
     setBeatRecordThisRun(false);
     setCursorPos(null);
@@ -895,8 +953,11 @@ export const App: React.FC = () => {
                 ? 'Revanche'
                 : 'Jogar novamente'}
             </button>
+            <button type="button" className="secondary-btn" onClick={handleShareResult}>
+              {shareCopied ? 'Copiado ✓' : 'Copiar resultado'}
+            </button>
             {(activeMode === 'coop-online' || activeMode === 'comp-online') && (
-              <button type="button" className="secondary-btn" onClick={startSolo}>
+              <button type="button" className="ghost-btn" onClick={startSolo}>
                 Sair da sala
               </button>
             )}
@@ -958,6 +1019,13 @@ export const App: React.FC = () => {
           </button>
           <button
             type="button"
+            className={`mode-tab ${activeMode === 'daily' ? 'is-active' : ''}`}
+            onClick={startDaily}
+          >
+            Diário
+          </button>
+          <button
+            type="button"
             className={`mode-tab ${
               activeMode === 'coop-local' || activeMode === 'coop-online' ? 'is-active' : ''
             }`}
@@ -973,6 +1041,15 @@ export const App: React.FC = () => {
             Competitivo
           </button>
         </nav>
+
+        {activeMode === 'daily' && (
+          <section className="status-strip daily-strip" aria-live="polite">
+            <span className="daily-badge">✦ Diário #{dailyInfo.dayNumber}</span>
+            <span className="daily-best">
+              Melhor hoje: <strong>{dailyBest}</strong>
+            </span>
+          </section>
+        )}
 
         {/* Mode Status Strip */}
         {activeMode === 'coop-local' && (
