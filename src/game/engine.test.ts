@@ -294,16 +294,25 @@ describe('AstroTuxa 6x6 single & double cursor placement engine', () => {
     const w34 = getSpawnWeights(board34);
     const t34 = w34.reduce((a, b) => a + b, 0);
     expect((w34[3] + w34[4]) / t34).toBeGreaterThan(emptyP34);
-    expect((w34[3] + w34[4]) / t34).toBeGreaterThan(0.8);
+    expect((w34[3] + w34[4]) / t34).toBeGreaterThan(0.7);
 
-    // Tile 6 can also spawn directly and scales proportionally with 6s on the board
+    // Tile 6 scales with diminishing returns and a soft anti-snowball cap
     const board6 = createEmptyBoard();
     for (let c = 0; c < 6; c++) {
       board6[0][c] = { id: id++, value: 6 };
     }
     const w6 = getSpawnWeights(board6);
     const t6 = w6.reduce((a, b) => a + b, 0);
-    expect(w6[6] / t6).toBeGreaterThan(0.65);
+    expect(w6[6] / t6).toBeGreaterThan(0.25);
+    expect(w6[6] / t6).toBeLessThan(0.5);
+
+    // Adding even more 6s hits the soft cap instead of snowballing linearly
+    const board12Sixes = createEmptyBoard();
+    for (let c = 0; c < 6; c++) {
+      board12Sixes[0][c] = { id: id++, value: 6 };
+      board12Sixes[1][c] = { id: id++, value: 6 };
+    }
+    expect(getSpawnWeights(board12Sixes)[6]).toBeCloseTo(w6[6], 5);
 
     // Deterministic sampling across [0, 1) reflects the shifted distribution
     let count34 = 0;
@@ -312,6 +321,6 @@ describe('AstroTuxa 6x6 single & double cursor placement engine', () => {
       const val = pickRandomValue(() => (i + 0.5) / samples, board34);
       if (val === 3 || val === 4) count34 += 1;
     }
-    expect(count34 / samples).toBeGreaterThan(0.8);
+    expect(count34 / samples).toBeGreaterThan(0.7);
   });
 });

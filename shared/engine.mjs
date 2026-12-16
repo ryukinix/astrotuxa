@@ -66,10 +66,14 @@ const BASE_SPAWN_WEIGHTS = [
   0.02, // 6
 ];
 
-const BOARD_PROPORTIONAL_BOOST = 1.5;
+// Diminishing-return scale (applied to sqrt(count)) and soft bonus cap per tier
+// so board-proportional spawning helps clear tiles without causing late-game snowballing.
+const TIER_BOOST_SCALE = [0, 2.4, 2.2, 2.0, 1.8, 1.3, 0.9];
+const TIER_MAX_BONUS = [0, 6.5, 6.0, 5.2, 4.4, 2.8, 1.8];
 
 /**
- * Compute spawn weights for values 1..6 proportional to the current tiles on `board`.
+ * Compute spawn weights for values 1..6 proportional to the current tiles on `board`,
+ * using diminishing returns (`sqrt(count)`) and per-tier soft caps (anti-snowball).
  * On an empty board (or when `board` is omitted), falls back to `BASE_SPAWN_WEIGHTS`.
  * Returns an array indexed by tile value 1..6 (`weights[0]` is 0).
  */
@@ -77,6 +81,7 @@ export function getSpawnWeights(board = null) {
   const weights = BASE_SPAWN_WEIGHTS.slice();
   if (!board) return weights;
 
+  const counts = [0, 0, 0, 0, 0, 0, 0];
   for (let r = 0; r < GRID_SIZE; r++) {
     const row = board[r];
     if (!row) continue;
@@ -84,8 +89,15 @@ export function getSpawnWeights(board = null) {
       const cell = row[c];
       if (!cell) continue;
       if (cell.value >= 1 && cell.value <= MAX_SPAWN_TILE) {
-        weights[cell.value] += BOARD_PROPORTIONAL_BOOST;
+        counts[cell.value] += 1;
       }
+    }
+  }
+
+  for (let v = 1; v <= MAX_SPAWN_TILE; v++) {
+    if (counts[v] > 0) {
+      const bonus = Math.min(TIER_MAX_BONUS[v], TIER_BOOST_SCALE[v] * Math.sqrt(counts[v]));
+      weights[v] += bonus;
     }
   }
   return weights;
