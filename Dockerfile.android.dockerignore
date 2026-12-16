@@ -1,0 +1,9 @@
+# Custom ignore list specifically for Dockerfile.android (overrides .dockerignore)
+*
+!android
+!android/**
+!node_modules/@capacitor/android
+!node_modules/@capacitor/android/**
+android/.gradle
+android/build
+android/app/build

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import type { CompFormat, MultiplayerMode } from '../game/multiplayer';
+import { getPublicOrigin, type CompFormat, type MultiplayerMode } from '../game/multiplayer';
 import { pickRandomAstronomyName } from '../game/astronomyNames';
 
 interface MultiplayerModalProps {
@@ -52,9 +52,7 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
 
   const isCoop = mode === 'coop';
   const isInviteJoin = Boolean(initialJoinCode) && !waitingForPeer;
-  const shareUrl = roomCode
-    ? `${window.location.origin}${window.location.pathname}?room=${roomCode}&mode=${mode}`
-    : '';
+  const shareUrl = roomCode ? `${getPublicOrigin()}/?room=${roomCode}&mode=${mode}` : '';
 
   const handleCopy = async () => {
     if (!shareUrl) return;

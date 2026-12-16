@@ -1,0 +1,34 @@
+# syntax=docker/dockerfile:1
+# Reproducible Android APK builder for AstroTuxa (no local Android SDK required).
+# Usage:
+#   DOCKER_BUILDKIT=1 docker build -f Dockerfile.android --target apk-out --output type=local,dest=. .
+
+FROM eclipse-temurin:21-jdk-jammy AS android-builder
+
+ENV ANDROID_HOME=/opt/android-sdk
+ENV ANDROID_SDK_ROOT=/opt/android-sdk
+ENV PATH="${ANDROID_HOME}/cmdline-tools/latest/bin:${ANDROID_HOME}/platform-tools:${PATH}"
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      curl unzip git ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install Android Command Line Tools + SDK 36 (matching android/variables.gradle)
+RUN mkdir -p ${ANDROID_HOME}/cmdline-tools && \
+    curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o /tmp/cmdline-tools.zip && \
+    unzip -q /tmp/cmdline-tools.zip -d ${ANDROID_HOME}/cmdline-tools && \
+    mv ${ANDROID_HOME}/cmdline-tools/cmdline-tools ${ANDROID_HOME}/cmdline-tools/latest && \
+    rm /tmp/cmdline-tools.zip
+
+RUN yes | sdkmanager --licenses > /dev/null 2>&1 || true && \
+    sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+
+WORKDIR /work
+COPY android ./android
+COPY node_modules/@capacitor/android ./node_modules/@capacitor/android
+
+WORKDIR /work/android
+RUN chmod +x ./gradlew && ./gradlew assembleDebug --no-daemon
+
+FROM scratch AS apk-out
+COPY --from=android-builder /work/android/app/build/outputs/apk/debug/app-debug.apk /astrotuxa-debug.apk

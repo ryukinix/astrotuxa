@@ -1,4 +1,8 @@
 node_modules/
 dist/
 *.log
+*.apk
+*.aab
+*.jks
+*.keystore
 .DS_Store

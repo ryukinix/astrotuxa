@@ -4,7 +4,7 @@ VERSION := latest
 PUBLIC_IMG = ryukinix/$(DOCKER_IMG):$(VERSION)
 PORT ?= 8764
 
-.PHONY: version install-deps lint check build dev server docker-build docker-run docker-shell docker-publish deploy
+.PHONY: version install-deps lint check build dev server docker-build docker-run docker-shell docker-publish deploy android-sync android-apk
 
 version:
 	@echo $(APP_VERSION)
@@ -42,3 +42,10 @@ docker-publish: docker-build
 
 deploy: docker-publish
 	ssh starfox -t deploy apply $(DOCKER_IMG)
+
+android-sync:
+	VITE_WS_URL=wss://astrotuxa.manoel.dev/ws VITE_PUBLIC_URL=https://astrotuxa.manoel.dev npm run build
+	npx cap sync android
+
+android-apk: android-sync
+	DOCKER_BUILDKIT=1 docker build -f Dockerfile.android --target apk-out --output type=local,dest=. .

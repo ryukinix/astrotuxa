@@ -1,7 +1,13 @@
 node_modules
 dist
+android
 .git
 .gitignore
 *.log
+*.apk
+*.aab
+*.keystore
+*.jks
 .DS_Store
 README.md
+Dockerfile.android

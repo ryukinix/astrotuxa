@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">AstroTuxa</string>
+    <string name="title_activity_main">AstroTuxa</string>
+    <string name="package_name">dev.manoel.astrotuxa</string>
+    <string name="custom_url_scheme">dev.manoel.astrotuxa</string>
+</resources>
