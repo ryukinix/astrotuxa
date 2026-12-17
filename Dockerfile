@@ -20,6 +20,7 @@ WORKDIR /app
 
 ENV NODE_ENV=production
 ENV PORT=8764
+ENV DAILY_DATA_FILE=/app/data/daily-leaderboard.json
 
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
@@ -27,6 +28,7 @@ RUN npm ci --omit=dev
 COPY --from=builder /app/dist ./dist
 COPY shared ./shared
 COPY server ./server
+RUN mkdir -p /app/data && chown -R node:node /app/data
 
 EXPOSE 8764
 

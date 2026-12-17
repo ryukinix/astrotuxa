@@ -14,7 +14,10 @@
   "type": "module",
   "dependencies": {
     "@capacitor/android": "^9.2.0",
+    "@capacitor/app": "^9.0.2",
     "@capacitor/core": "^9.2.0",
+    "@capacitor/haptics": "^9.0.0",
+    "@capacitor/share": "^9.0.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "ws": "^8.23.2"

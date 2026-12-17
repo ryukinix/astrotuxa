@@ -2,8 +2,8 @@
 *
 !android
 !android/**
-!node_modules/@capacitor/android
-!node_modules/@capacitor/android/**
+!node_modules/@capacitor
+!node_modules/@capacitor/**
 android/.gradle
 android/build
 android/app/build

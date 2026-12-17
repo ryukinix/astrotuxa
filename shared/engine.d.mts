@@ -1,9 +1,22 @@
 export const GRID_SIZE: number;
 export const MAX_NUMBER_TILE: number;
 export const STAR_VALUE: number;
+export const NEBULA_VALUE: number;
 export const SUPERNOVA_MULTIPLIER: number;
 export const MIN_ALIGN_COUNT: number;
 export const MAX_BLACK_HOLE_CHARGES: number;
+export const NEBULA_COMBO_THRESHOLD: number;
+
+export function getConstellationMultiplier(count: number): number;
+export function createNebulaPiece(): CursorPiece;
+
+export interface ConstellationEvent {
+  pivot: { row: number; col: number };
+  cells: { row: number; col: number }[];
+  multiplier: number;
+  value: number;
+  bonusPoints: number;
+}
 
 export interface Tile {
   id: number;
@@ -27,6 +40,7 @@ export interface GameState {
   heldPiece?: CursorPiece | null;
   holdUsedThisTurn?: boolean;
   blackHoleCharges?: number;
+  hardMode?: boolean;
   score: number;
   moves: number;
   supernovas: number;
@@ -85,8 +99,12 @@ export interface PlaceResult {
   mergedCells: CellCoord[];
   mergingTiles: MergingTile[];
   explosions: SupernovaEvent[];
+  constellations: ConstellationEvent[];
   starsCreated: number;
   chainCount: number;
+  nebulaEarned: boolean;
+  nebulaResolvedValue: number | null;
+  hardModeDoubleBonus: boolean;
 }
 
 export function createEmptyBoard(): Board;
@@ -96,7 +114,11 @@ export function countAdjacentEmptyPairs(board: Board): number;
 export const MAX_SPAWN_TILE: number;
 export function getSpawnWeights(board?: Board | null): number[];
 export function pickRandomValue(rng?: () => number, board?: Board | null): number;
-export function pickRandomPiece(rng?: () => number, board?: Board | null): CursorPiece;
+export function pickRandomPiece(
+  rng?: () => number,
+  board?: Board | null,
+  hardMode?: boolean,
+): CursorPiece;
 export function rotatePiece(piece: CursorPiece, delta?: number): CursorPiece;
 export function resolvePlacementCells(
   piece: CursorPiece,
@@ -111,8 +133,15 @@ export function canPlaceAt(
   col: number,
   orientationOverride?: number,
 ): boolean;
-export function canPlacePieceAnywhere(board: Board, piece: CursorPiece): boolean;
-export function createInitialState(rng?: () => number): GameState;
+export function canPlacePieceAnywhere(
+  board: Board,
+  piece: CursorPiece,
+  hardMode?: boolean,
+): boolean;
+export function createInitialState(
+  rng?: () => number,
+  options?: { hardMode?: boolean },
+): GameState;
 export function hasAnyLegalAction(state: GameState): boolean;
 export function isGameOver(board: Board, piece?: CursorPiece): boolean;
 export function swapHoldPiece(
@@ -148,6 +177,7 @@ export interface PlacementPreview {
   willExplode: boolean;
   explosionCells: { row: number; col: number }[];
   pointsGained: number;
+  nebulaResolvedValue: number | null;
 }
 
 export function previewPlacement(

@@ -1,5 +1,6 @@
 import http from 'node:http';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
@@ -35,6 +36,130 @@ const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 /** @type {Map<string, any>} */
 const rooms = new Map();
+
+const DAILY_LEADERBOARD_FILE =
+  process.env.DAILY_DATA_FILE || path.join(os.tmpdir(), 'astrotuxa-daily-leaderboard.json');
+const MAX_DAILY_ENTRIES = 10;
+const MAX_DAILY_DAYS = 30;
+const DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** @type {Record<string, Array<{ name: string; score: number; supernovas: number; moves: number; updatedAt: number }>>} */
+let dailyLeaderboards = {};
+
+function loadDailyLeaderboards() {
+  try {
+    if (fs.existsSync(DAILY_LEADERBOARD_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(DAILY_LEADERBOARD_FILE, 'utf8'));
+      if (parsed && typeof parsed === 'object') {
+        dailyLeaderboards = parsed;
+      }
+    }
+  } catch {
+    dailyLeaderboards = {};
+  }
+}
+
+function saveDailyLeaderboards() {
+  try {
+    const keys = Object.keys(dailyLeaderboards).sort().reverse();
+    if (keys.length > MAX_DAILY_DAYS) {
+      for (const oldKey of keys.slice(MAX_DAILY_DAYS)) {
+        delete dailyLeaderboards[oldKey];
+      }
+    }
+    fs.writeFileSync(DAILY_LEADERBOARD_FILE, JSON.stringify(dailyLeaderboards), 'utf8');
+  } catch {
+    // Ignore persistence errors on read-only filesystems
+  }
+}
+
+loadDailyLeaderboards();
+
+function sendJson(res, statusCode, payload, cors = false) {
+  const headers = {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-cache',
+  };
+  if (cors) {
+    headers['Access-Control-Allow-Origin'] = '*';
+    headers['Access-Control-Allow-Methods'] = 'GET, POST, OPTIONS';
+    headers['Access-Control-Allow-Headers'] = 'Content-Type';
+  }
+  res.writeHead(statusCode, headers);
+  res.end(JSON.stringify(payload));
+}
+
+function handleDailyApi(req, res, dateKey) {
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204, {
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type',
+    });
+    res.end();
+    return;
+  }
+
+  if (!DATE_KEY_RE.test(dateKey)) {
+    sendJson(res, 400, { error: 'Invalid date key.' }, true);
+    return;
+  }
+
+  if (req.method === 'GET') {
+    const entries = dailyLeaderboards[dateKey] || [];
+    sendJson(res, 200, { dateKey, entries }, true);
+    return;
+  }
+
+  if (req.method === 'POST') {
+    let body = '';
+    req.on('data', (chunk) => {
+      body += chunk;
+      if (body.length > 4096) req.destroy();
+    });
+    req.on('end', () => {
+      try {
+        const parsed = JSON.parse(body || '{}');
+        const name = sanitizeName(parsed.name, 'Viajante');
+        const score = Math.max(0, Math.min(9_999_999, Math.floor(Number(parsed.score) || 0)));
+        const supernovas = Math.max(0, Math.min(999, Math.floor(Number(parsed.supernovas) || 0)));
+        const moves = Math.max(0, Math.min(9999, Math.floor(Number(parsed.moves) || 0)));
+
+        if (score <= 0) {
+          sendJson(res, 400, { error: 'Score must be greater than zero.' }, true);
+          return;
+        }
+
+        const list = Array.isArray(dailyLeaderboards[dateKey])
+          ? dailyLeaderboards[dateKey].slice()
+          : [];
+        const normalized = name.toLocaleLowerCase('pt-BR');
+        const existingIdx = list.findIndex(
+          (e) => e.name.toLocaleLowerCase('pt-BR') === normalized,
+        );
+
+        if (existingIdx >= 0) {
+          if (score > list[existingIdx].score) {
+            list[existingIdx] = { name, score, supernovas, moves, updatedAt: Date.now() };
+          }
+        } else {
+          list.push({ name, score, supernovas, moves, updatedAt: Date.now() });
+        }
+
+        list.sort((a, b) => b.score - a.score || b.supernovas - a.supernovas || a.updatedAt - b.updatedAt);
+        dailyLeaderboards[dateKey] = list.slice(0, MAX_DAILY_ENTRIES);
+        saveDailyLeaderboards();
+
+        sendJson(res, 200, { dateKey, entries: dailyLeaderboards[dateKey] }, true);
+      } catch {
+        sendJson(res, 400, { error: 'Invalid JSON payload.' }, true);
+      }
+    });
+    return;
+  }
+
+  sendJson(res, 405, { error: 'Method not allowed.' }, true);
+}
 
 function generateRoomCode() {
   for (let attempt = 0; attempt < 50; attempt++) {
@@ -114,6 +239,12 @@ function handleStatic(req, res) {
     return;
   }
 
+  const dailyMatch = urlObj.pathname.match(/^\/api\/daily\/([^/]+)$/);
+  if (dailyMatch) {
+    handleDailyApi(req, res, decodeURIComponent(dailyMatch[1]));
+    return;
+  }
+
   let reqPath = decodeURIComponent(urlObj.pathname);
   if (reqPath === '/') reqPath = '/index.html';
 
@@ -162,6 +293,7 @@ wss.on('connection', (ws) => {
       removeClientFromRoom(ws);
       const mode = msg.mode === 'comp' ? 'comp' : 'coop';
       const compFormat = msg.compFormat === 'blitz' ? 'blitz' : 'survival';
+      const hardMode = Boolean(msg.hardMode);
       const code = generateRoomCode();
       const name = sanitizeName(msg.name, 'Astronauta 1');
       const player = {
@@ -178,6 +310,7 @@ wss.on('connection', (ws) => {
         code,
         mode,
         compFormat,
+        hardMode,
         seed: null,
         endsAt: null,
         players: [player],
@@ -193,6 +326,7 @@ wss.on('connection', (ws) => {
         code,
         mode,
         compFormat,
+        hardMode,
         slot: 0,
         players: publicPlayers(room),
       });
@@ -251,7 +385,7 @@ wss.on('connection', (ws) => {
       });
 
       if (room.mode === 'coop') {
-        room.gameState = createInitialState();
+        room.gameState = createInitialState(Math.random, { hardMode: Boolean(room.hardMode) });
         room.turnIndex = 0;
         room.starterIndex = 0;
         room.seed = null;
@@ -267,6 +401,7 @@ wss.on('connection', (ws) => {
           code: room.code,
           mode: room.mode,
           compFormat: room.compFormat,
+          hardMode: Boolean(room.hardMode),
           seed: room.seed,
           endsAt: room.endsAt,
           slot: p.slot,
@@ -410,7 +545,7 @@ wss.on('connection', (ws) => {
       });
 
       if (room.mode === 'coop') {
-        room.gameState = createInitialState();
+        room.gameState = createInitialState(Math.random, { hardMode: Boolean(room.hardMode) });
         room.starterIndex = (room.starterIndex + 1) % room.players.length;
         room.turnIndex = room.starterIndex;
         room.seed = null;
@@ -426,6 +561,7 @@ wss.on('connection', (ws) => {
           code: room.code,
           mode: room.mode,
           compFormat: room.compFormat,
+          hardMode: Boolean(room.hardMode),
           seed: room.seed,
           endsAt: room.endsAt,
           slot: p.slot,

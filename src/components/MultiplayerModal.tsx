@@ -1,11 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { getPublicOrigin, type CompFormat, type MultiplayerMode } from '../game/multiplayer';
 import { pickRandomAstronomyName } from '../game/astronomyNames';
+import { shareOrCopy } from '../game/native';
 
 interface MultiplayerModalProps {
   open: boolean;
   mode: MultiplayerMode;
   compFormat: CompFormat;
+  roomHardMode: boolean;
   playerName: string;
   initialJoinCode?: string;
   connecting: boolean;
@@ -14,7 +16,8 @@ interface MultiplayerModalProps {
   error: string | null;
   onChangeName: (name: string) => void;
   onChangeCompFormat: (format: CompFormat) => void;
-  onCreateRoom: (mode: MultiplayerMode, compFormat: CompFormat) => void;
+  onChangeRoomHardMode: (hard: boolean) => void;
+  onCreateRoom: (mode: MultiplayerMode, compFormat: CompFormat, hardMode: boolean) => void;
   onJoinRoom: (code: string) => void;
   onStartLocalCoop: () => void;
   onCancelRoom: () => void;
@@ -25,6 +28,7 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
   open,
   mode,
   compFormat,
+  roomHardMode,
   playerName,
   initialJoinCode = '',
   connecting,
@@ -33,6 +37,7 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
   error,
   onChangeName,
   onChangeCompFormat,
+  onChangeRoomHardMode,
   onCreateRoom,
   onJoinRoom,
   onStartLocalCoop,
@@ -56,12 +61,14 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
 
   const handleCopy = async () => {
     if (!shareUrl) return;
-    try {
-      await navigator.clipboard.writeText(shareUrl);
+    const outcome = await shareOrCopy({
+      title: `AstroTuxa — Sala ${roomCode}`,
+      text: `Entre na minha sala ${roomCode} no AstroTuxa!`,
+      url: shareUrl,
+    });
+    if (outcome !== 'failed') {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1800);
-    } catch {
-      // Fallback: ignore if clipboard blocked
     }
   };
 
@@ -184,6 +191,23 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
               </div>
             )}
 
+            <div className="format-picker" role="group" aria-label="Dificuldade da sala">
+              <button
+                type="button"
+                className={`format-pill ${!roomHardMode ? 'is-active' : ''}`}
+                onClick={() => onChangeRoomHardMode(false)}
+              >
+                Padrão
+              </button>
+              <button
+                type="button"
+                className={`format-pill ${roomHardMode ? 'is-active is-hard' : ''}`}
+                onClick={() => onChangeRoomHardMode(true)}
+              >
+                🔥 Hard (Duplas ×2)
+              </button>
+            </div>
+
             {error && <div className="error-banner">{error}</div>}
 
             <div className="mp-section">
@@ -191,7 +215,7 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
                 type="button"
                 className="primary-btn full-width"
                 disabled={connecting}
-                onClick={() => onCreateRoom(mode, compFormat)}
+                onClick={() => onCreateRoom(mode, compFormat, roomHardMode)}
               >
                 {connecting ? 'Conectando...' : 'Criar sala online'}
               </button>

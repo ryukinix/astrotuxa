@@ -1,11 +1,13 @@
 import { describe, it, expect } from 'vitest';
 import {
   GRID_SIZE,
+  NEBULA_VALUE,
   STAR_VALUE,
   applyBlackHole,
   countAdjacentEmptyPairs,
   createEmptyBoard,
   createInitialState,
+  createNebulaPiece,
   createSeededRng,
   getSpawnWeights,
   injectDebrisTile,
@@ -206,7 +208,9 @@ describe('AstroTuxa 6x6 single & double cursor placement engine', () => {
     expect(resT.state.board[2][3]).toBeNull();
     expect(resT.state.board[3][2]).toBeNull();
     expect(resT.state.board[2][2]?.value).toBe(3);
-    expect(resT.mergePoints).toBe(8); // 4 * 2
+    expect(resT.mergePoints).toBe(12); // 4 * 2 * 1.5 Constellation bonus
+    expect(resT.constellations.length).toBe(1);
+    expect(resT.constellations[0].multiplier).toBe(1.5);
 
     // 4-tile T-shape when placing at the STEM TIP (3,2) while bar (2,1)-(2,2)-(2,3) already exists
     const gridTStem = Array.from({ length: 6 }, () => Array<number | null>(6).fill(null));
@@ -219,7 +223,7 @@ describe('AstroTuxa 6x6 single & double cursor placement engine', () => {
     expect(resTStem.state.board[2][2]).toBeNull();
     expect(resTStem.state.board[2][3]).toBeNull();
     expect(resTStem.state.board[3][2]?.value).toBe(3); // pivot is the last placed piece (3,2)
-    expect(resTStem.mergePoints).toBe(8);
+    expect(resTStem.mergePoints).toBe(12);
 
     // 4-tile T-shape when placing at the BAR TIP (2,3) while (2,1)-(2,2)-(3,2) already exist
     const gridTBar = Array.from({ length: 6 }, () => Array<number | null>(6).fill(null));
@@ -232,7 +236,7 @@ describe('AstroTuxa 6x6 single & double cursor placement engine', () => {
     expect(resTBar.state.board[2][2]).toBeNull();
     expect(resTBar.state.board[3][2]).toBeNull();
     expect(resTBar.state.board[2][3]?.value).toBe(3);
-    expect(resTBar.mergePoints).toBe(8);
+    expect(resTBar.mergePoints).toBe(12);
 
     // 3-tile L-shape when placing at the END TIP (3,1) while (2,1)-(2,2) already exist
     const gridLTip = Array.from({ length: 6 }, () => Array<number | null>(6).fill(null));
@@ -415,5 +419,130 @@ describe('AstroTuxa 6x6 single & double cursor placement engine', () => {
     expect(disrupted.cell?.value).toBe(1);
     const { row, col } = disrupted.cell!;
     expect(disrupted.state.board[row][col]?.value).toBe(1);
+  });
+
+  it('awards 2x Constellation bonus for 5-tile Cross and grants Nebula Wildcard on Combo x3+', () => {
+    // 5-tile Cross of 3s around (2,2) -> base 5*3 = 15, x2 Constellation = 30
+    const gridCross = Array.from({ length: 6 }, () => Array<number | null>(6).fill(null));
+    gridCross[1][2] = 3;
+    gridCross[3][2] = 3;
+    gridCross[2][1] = 3;
+    gridCross[2][3] = 3;
+    const crossRes = placeTile(makeState(gridCross, single(3), single(1)), 2, 2, () => 0.5);
+    expect(crossRes.mergePoints).toBe(30);
+    expect(crossRes.constellations.length).toBe(1);
+    expect(crossRes.constellations[0].multiplier).toBe(2);
+
+    // Combo x3 chain: 1->2->3->4 awards a Nebula Wildcard (✦) as nextPiece
+    const gridChain = Array.from({ length: 6 }, () => Array<number | null>(6).fill(null));
+    gridChain[2][0] = 1;
+    gridChain[2][1] = 1;
+    gridChain[0][2] = 2;
+    gridChain[1][2] = 2;
+    gridChain[3][2] = 3;
+    gridChain[4][2] = 3;
+    const chainRes = placeTile(makeState(gridChain, single(1), single(2)), 2, 2, () => 0.5);
+    expect(chainRes.chainCount).toBe(3);
+    expect(chainRes.nebulaEarned).toBe(true);
+    expect(chainRes.state.nextPiece.values).toEqual([NEBULA_VALUE]);
+
+    // Placing Nebula Wildcard adapts to highest-scoring alignment (5s over 1s)
+    const gridNeb = Array.from({ length: 6 }, () => Array<number | null>(6).fill(null));
+    gridNeb[2][0] = 1;
+    gridNeb[2][1] = 1;
+    gridNeb[0][2] = 5;
+    gridNeb[1][2] = 5;
+    const nebRes = placeTile(makeState(gridNeb, createNebulaPiece(), single(1)), 2, 2, () => 0.5);
+    expect(nebRes.nebulaResolvedValue).toBe(5);
+    expect(nebRes.state.board[2][2]?.value).toBe(6);
+
+    // Placing Nebula Wildcard next to a Star detonates a 3x3 Supernova
+    const gridNebStar = Array.from({ length: 6 }, () => Array<number | null>(6).fill(null));
+    gridNebStar[2][1] = STAR_VALUE;
+    const nebStarRes = placeTile(
+      makeState(gridNebStar, createNebulaPiece(), single(1)),
+      2,
+      2,
+      () => 0.5,
+    );
+    expect(nebStarRes.nebulaResolvedValue).toBe(STAR_VALUE);
+    expect(nebStarRes.explosions.length).toBe(1);
+  });
+
+  it('enforces Hard Mode: locks rotation, checks axis-only placement, and doubles all double-piece points', () => {
+    // 1. Double-piece merge in Hard Mode ignores orientationOverride and scores 2x points
+    const grid = Array.from({ length: 6 }, () => Array<number | null>(6).fill(null));
+    grid[2][0] = 2;
+    grid[2][1] = 2;
+    const hardState: GameState = {
+      ...makeState(grid, dbl(2, 4, 0), single(1)),
+      hardMode: true,
+    };
+    // Pass orientationOverride=1 (vertical) — must be ignored, placed horizontally at (2,2) & (2,3)
+    const res = placeTile(hardState, 2, 2, () => 0.9, 1);
+    expect(res.placed).toBe(true);
+    expect(res.state.board[2][2]?.value).toBe(3); // merged 2+2+2 -> 3
+    expect(res.state.board[2][3]?.value).toBe(4); // second half stayed horizontal, not vertical
+    expect(res.mergePoints).toBe(12); // base 3*2 = 6, doubled to 12 in Hard Mode
+    expect(res.pointsGained).toBe(12);
+    expect(res.hardModeDoubleBonus).toBe(true);
+
+    // 2. Single-piece placement in Hard Mode scores normal 1x points
+    const gridSingle = Array.from({ length: 6 }, () => Array<number | null>(6).fill(null));
+    gridSingle[2][0] = 2;
+    gridSingle[2][1] = 2;
+    const hardSingle: GameState = {
+      ...makeState(gridSingle, single(2), single(1)),
+      hardMode: true,
+    };
+    const resSingle = placeTile(hardSingle, 2, 2, () => 0.9);
+    expect(resSingle.pointsGained).toBe(6); // normal 3*2 = 6
+    expect(resSingle.hardModeDoubleBonus).toBe(false);
+
+    // 3. Double-piece Supernova in Hard Mode doubles explosion points as well
+    const gridSup = Array.from({ length: 6 }, () => Array<number | null>(6).fill(null));
+    gridSup[2][0] = 6;
+    gridSup[2][1] = 6;
+    gridSup[1][2] = STAR_VALUE;
+    const hardSup: GameState = {
+      ...makeState(gridSup, dbl(6, 1, 0), single(1)),
+      hardMode: true,
+    };
+    const resSup = placeTile(hardSup, 2, 2, () => 0.9);
+    expect(resSup.explosions.length).toBe(1);
+    // Normal merge = 3*6 = 18 -> Hard Mode 36; Explosion sum = 7+7+1 = 15, *7 = 105 -> Hard Mode 210
+    expect(resSup.mergePoints).toBe(36);
+    expect(resSup.explosionPoints).toBe(210);
+    expect(resSup.pointsGained).toBe(246);
+
+    // 4. Axis-only placement check: only a vertical empty pair exists, so horizontal double cannot fit
+    const full = createEmptyBoard();
+    let id = 1;
+    for (let r = 0; r < 6; r++) {
+      for (let c = 0; c < 6; c++) {
+        full[r][c] = { id: id++, value: 1 };
+      }
+    }
+    full[0][0] = null;
+    full[1][0] = null; // vertical pair only
+    const stateStuck: GameState = {
+      board: full,
+      currentPiece: dbl(2, 3, 0), // horizontal
+      nextPiece: dbl(2, 3, 0),
+      heldPiece: null,
+      holdUsedThisTurn: true,
+      blackHoleCharges: 0,
+      hardMode: true,
+      score: 0,
+      moves: 0,
+      supernovas: 0,
+      gameOver: false,
+      nextTileId: id,
+    };
+    expect(isGameOver(full, stateStuck.currentPiece)).toBe(false); // normal mode can rotate
+    expect(placeTile(stateStuck, 0, 0).placed).toBe(false);
+    // Swap to vertical piece -> fits!
+    const stateFits: GameState = { ...stateStuck, currentPiece: dbl(2, 3, 1) };
+    expect(placeTile(stateFits, 0, 0).placed).toBe(true);
   });
 });

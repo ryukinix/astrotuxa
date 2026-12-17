@@ -9,6 +9,7 @@ import {
   rotatePiece,
   swapHoldPiece,
   type CellCoord,
+  type ConstellationEvent,
   type CursorPiece,
   type GameState,
   type MergingTile,
@@ -24,33 +25,79 @@ import {
 } from './game/multiplayer';
 import {
   loadBestScore,
+  loadHardBestScore,
   loadMuted,
+  loadOnboarded,
   loadPlayerName,
+  loadProfileStats,
+  loadSolvedPuzzleIds,
+  markOnboarded,
+  markPuzzleSolved,
   saveBestScore,
+  saveHardBestScore,
   saveMuted,
   savePlayerName,
+  updateProfileStats,
+  type ProfileStats,
 } from './game/storage';
-import { playMergeSound, playMoveSound, playSupernovaSound } from './game/sound';
+import {
+  playBlackHoleSound,
+  playConstellationSound,
+  playMergeSound,
+  playMoveSound,
+  playNebulaSound,
+  playSectorAdvanceSound,
+  playSupernovaSound,
+} from './game/sound';
 import { resolvePointerTarget } from './game/placementSnap';
 import { pickRandomAstronomyName } from './game/astronomyNames';
 import {
   buildShareSummary,
+  computeDailyStreak,
   getDailyChallengeInfo,
   loadDailyBest,
+  loadDailyHistory,
+  recordDailyHistoryEntry,
   saveDailyBest,
 } from './game/daily';
+import {
+  CURATED_PUZZLES,
+  createPuzzleInitialState,
+  type CuratedPuzzle,
+} from './game/puzzles';
+import {
+  CPU_DIFFICULTY_LABEL,
+  CPU_THINK_MS,
+  chooseCpuAction,
+  type CpuDifficulty,
+} from './game/cpu';
+import { getStarSystemForSupernovas } from './game/starSystems';
+import { registerAndroidBackHandler, shareOrCopy, triggerHaptic } from './game/native';
 import { BoardView, type CursorPos } from './components/BoardView';
 import { TileView } from './components/TileView';
 import { MultiplayerModal } from './components/MultiplayerModal';
 import { RulesModal } from './components/RulesModal';
+import { DailyLeaderboardModal } from './components/DailyLeaderboardModal';
+import { ProfileModal } from './components/ProfileModal';
+import { PuzzlesModal } from './components/PuzzlesModal';
+import { CpuModal, type CpuModeType } from './components/CpuModal';
 
-type ActiveMode = 'solo' | 'daily' | 'coop-local' | 'coop-online' | 'comp-online';
+type ActiveMode =
+  | 'solo'
+  | 'daily'
+  | 'puzzle'
+  | 'vs-cpu'
+  | 'autoplay'
+  | 'coop-local'
+  | 'coop-online'
+  | 'comp-online';
 
 interface FxState {
   mergedCells: CellCoord[];
   mergingTiles: MergingTile[];
   placedCells: PlacedCell[];
   explosions: SupernovaEvent[];
+  constellations: ConstellationEvent[];
   moveSeq: number;
   lastBanner: string | null;
 }
@@ -60,6 +107,7 @@ const EMPTY_FX: FxState = {
   mergingTiles: [],
   placedCells: [],
   explosions: [],
+  constellations: [],
   moveSeq: 0,
   lastBanner: null,
 };
@@ -102,15 +150,37 @@ export const App: React.FC = () => {
   const [blackHoleMode, setBlackHoleMode] = useState(false);
   const [dragOverlay, setDragOverlay] = useState<{ x: number; y: number } | null>(null);
   const [bestScore, setBestScore] = useState<number>(() => loadBestScore());
+  const [hardBestScore, setHardBestScore] = useState<number>(() => loadHardBestScore());
+  const [profileStats, setProfileStats] = useState<ProfileStats>(() => loadProfileStats());
+  const [onboarded, setOnboarded] = useState<boolean>(() => loadOnboarded());
   const [dailyInfo] = useState(() => getDailyChallengeInfo());
   const [dailyBest, setDailyBest] = useState<number>(() =>
     loadDailyBest(getDailyChallengeInfo().dateKey),
+  );
+  const [dailyStreak, setDailyStreak] = useState<number>(() =>
+    computeDailyStreak(loadDailyHistory(), getDailyChallengeInfo().dateKey),
   );
   const [shareCopied, setShareCopied] = useState(false);
   const [beatRecordThisRun, setBeatRecordThisRun] = useState(false);
   const [fx, setFx] = useState<FxState>(EMPTY_FX);
   const [muted, setMuted] = useState<boolean>(() => loadMuted());
   const [rulesOpen, setRulesOpen] = useState(false);
+  const [dailyModalOpen, setDailyModalOpen] = useState(false);
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [puzzlesModalOpen, setPuzzlesModalOpen] = useState(false);
+  const [cpuModalOpen, setCpuModalOpen] = useState(false);
+  const [cpuDifficulty, setCpuDifficulty] = useState<CpuDifficulty>('medium');
+  const [cpuAutoSpeedMs, setCpuAutoSpeedMs] = useState<number>(500);
+  const [cpuAutoPaused, setCpuAutoPaused] = useState<boolean>(false);
+  const [cpuOpponentState, setCpuOpponentState] = useState<GameState | null>(null);
+  const [cpuLastEvent, setCpuLastEvent] = useState<string | null>(null);
+  const [activePuzzle, setActivePuzzle] = useState<CuratedPuzzle | null>(null);
+  const [puzzleStatus, setPuzzleStatus] = useState<'playing' | 'won' | 'lost'>('playing');
+  const [solvedPuzzleIds, setSolvedPuzzleIds] = useState<string[]>(() => loadSolvedPuzzleIds());
+  const [hardMode, setHardMode] = useState(false);
+  const [roomHardMode, setRoomHardMode] = useState(false);
+  const [undoSnapshot, setUndoSnapshot] = useState<GameState | null>(null);
+  const [undoRemaining, setUndoRemaining] = useState<number>(1);
 
   // Local Co-op state
   const [localTurn, setLocalTurn] = useState<0 | 1>(0);
@@ -136,6 +206,7 @@ export const App: React.FC = () => {
 
   const wsRef = useRef<WebSocket | null>(null);
   const rngRef = useRef<() => number>(Math.random);
+  const cpuRngRef = useRef<() => number>(Math.random);
   const fxTimerRef = useRef<number | null>(null);
   const bannerTimerRef = useRef<number | null>(null);
   const boardGridRef = useRef<HTMLDivElement | null>(null);
@@ -144,19 +215,40 @@ export const App: React.FC = () => {
   mutedRef.current = muted;
 
   const updateBestIfNeeded = useCallback(
-    (score: number) => {
-      setBestScore((prev) => {
-        if (score > prev) {
-          setBeatRecordThisRun(true);
-          return saveBestScore(score);
-        }
-        return prev;
-      });
+    (score: number, supernovas = 0, moves = 0, isHard = false) => {
+      if (activeMode === 'puzzle') return;
+      if (isHard) {
+        setHardBestScore((prev) => {
+          if (score > prev) {
+            setBeatRecordThisRun(true);
+            return saveHardBestScore(score);
+          }
+          return prev;
+        });
+      } else {
+        setBestScore((prev) => {
+          if (score > prev) {
+            setBeatRecordThisRun(true);
+            return saveBestScore(score);
+          }
+          return prev;
+        });
+      }
       if (activeMode === 'daily') {
         setDailyBest((prev) => (score > prev ? saveDailyBest(dailyInfo.dateKey, score) : prev));
+        if (score > 0) {
+          const updatedHistory = recordDailyHistoryEntry({
+            dateKey: dailyInfo.dateKey,
+            dayNumber: dailyInfo.dayNumber,
+            score,
+            supernovas,
+            moves,
+          });
+          setDailyStreak(computeDailyStreak(updatedHistory, dailyInfo.dateKey));
+        }
       }
     },
-    [activeMode, dailyInfo.dateKey],
+    [activeMode, dailyInfo.dateKey, dailyInfo.dayNumber],
   );
 
   const triggerFx = useCallback(
@@ -168,24 +260,51 @@ export const App: React.FC = () => {
       pointsGained: number,
       starsCreated: number,
       chainCount: number,
+      constellations: ConstellationEvent[] = [],
+      nebulaEarned = false,
+      newSectorName: string | null = null,
+      hardModeDoubleBonus = false,
     ) => {
+      const hardTag = hardModeDoubleBonus ? ' • 🔥×2' : '';
       let banner: string | null = null;
       if (explosions.length > 0) {
         const totalExp = explosions.reduce((acc, e) => acc + e.points, 0);
-        banner = `SUPERNOVA 3×3! +${totalExp} pts`;
+        banner = newSectorName
+          ? `SUPERNOVA 3×3! +${totalExp}${hardTag} • ${newSectorName}`
+          : `SUPERNOVA 3×3! +${totalExp} pts${hardTag}`;
         playSupernovaSound(mutedRef.current);
+        if (newSectorName) {
+          playSectorAdvanceSound(mutedRef.current);
+        }
+        triggerHaptic('supernova');
+      } else if (nebulaEarned) {
+        banner = `✦ NEBULOSA CURINGA! Combo ×${chainCount} (+${pointsGained})${hardTag}`;
+        playNebulaSound(mutedRef.current);
+        triggerHaptic('constellation');
       } else if (starsCreated > 0) {
-        banner = `★ Estrela formada! +${pointsGained} pts`;
+        banner = `★ Estrela formada! +${pointsGained} pts${hardTag}`;
         playMergeSound(7, mutedRef.current);
+        triggerHaptic('constellation');
+      } else if (constellations.length > 0) {
+        const bestMult = Math.max(...constellations.map((c) => c.multiplier));
+        banner = `✦ Constelação ×${bestMult}! +${pointsGained} pts${hardTag}`;
+        playConstellationSound(mutedRef.current);
+        triggerHaptic('constellation');
       } else if (chainCount >= 2) {
-        banner = `Combo ×${chainCount}! +${pointsGained} pts`;
+        banner = `Combo ×${chainCount}! +${pointsGained} pts${hardTag}`;
         const maxVal = Math.max(...mergedCells.map((m) => m.value), 2);
         playMergeSound(maxVal, mutedRef.current);
+        triggerHaptic('merge');
       } else if (mergedCells.length > 0) {
+        if (hardModeDoubleBonus) {
+          banner = `🔥 HARD ×2! +${pointsGained} pts`;
+        }
         const maxVal = Math.max(...mergedCells.map((m) => m.value));
         playMergeSound(maxVal, mutedRef.current);
+        triggerHaptic('merge');
       } else {
         playMoveSound(mutedRef.current);
+        triggerHaptic('tap');
       }
 
       setFx((prev) => ({
@@ -193,6 +312,7 @@ export const App: React.FC = () => {
         mergingTiles,
         placedCells,
         explosions,
+        constellations,
         moveSeq: prev.moveSeq + 1,
         lastBanner: banner ?? prev.lastBanner,
       }));
@@ -200,7 +320,12 @@ export const App: React.FC = () => {
       if (fxTimerRef.current !== null) {
         window.clearTimeout(fxTimerRef.current);
       }
-      if (explosions.length > 0 || mergingTiles.length > 0 || mergedCells.length > 0) {
+      if (
+        explosions.length > 0 ||
+        mergingTiles.length > 0 ||
+        mergedCells.length > 0 ||
+        constellations.length > 0
+      ) {
         const extraChainMs = Math.max(0, chainCount - 1) * 220;
         const duration = explosions.length > 0 ? 1150 + extraChainMs : 860 + extraChainMs;
         fxTimerRef.current = window.setTimeout(() => {
@@ -209,6 +334,7 @@ export const App: React.FC = () => {
             explosions: [],
             mergingTiles: [],
             mergedCells: [],
+            constellations: [],
           }));
         }, duration);
       }
@@ -217,7 +343,7 @@ export const App: React.FC = () => {
         if (bannerTimerRef.current !== null) {
           window.clearTimeout(bannerTimerRef.current);
         }
-        const bannerDuration = explosions.length > 0 ? 3400 : 2800;
+        const bannerDuration = explosions.length > 0 || nebulaEarned ? 3400 : 2800;
         bannerTimerRef.current = window.setTimeout(() => {
           setFx((prev) => ({
             ...prev,
@@ -333,7 +459,7 @@ export const App: React.FC = () => {
               msg.endsAt ? Math.max(0, Math.ceil((msg.endsAt - Date.now()) / 1000)) : null,
             );
             setActiveMode('comp-online');
-            setGameState(createInitialState(seeded));
+            setGameState(createInitialState(seeded, { hardMode: Boolean(msg.hardMode) }));
           }
           return;
         }
@@ -418,7 +544,7 @@ export const App: React.FC = () => {
 
   const handleRotate = useCallback(
     (delta = 1) => {
-      if (mpModalOpen || rulesOpen || gameState.gameOver) return;
+      if (mpModalOpen || rulesOpen || gameState.gameOver || gameState.hardMode) return;
       if (activeMode === 'coop-online' && (onlineTurn !== mySlot || peerNotice)) return;
       if (gameState.currentPiece.kind !== 'double') return;
 
@@ -427,8 +553,19 @@ export const App: React.FC = () => {
         currentPiece: rotatePiece(prev.currentPiece, delta),
       }));
       playMoveSound(mutedRef.current);
+      triggerHaptic('tap');
     },
-    [activeMode, gameState.currentPiece.kind, gameState.gameOver, mpModalOpen, mySlot, onlineTurn, peerNotice, rulesOpen],
+    [
+      activeMode,
+      gameState.currentPiece.kind,
+      gameState.gameOver,
+      gameState.hardMode,
+      mpModalOpen,
+      mySlot,
+      onlineTurn,
+      peerNotice,
+      rulesOpen,
+    ],
   );
 
   const handlePlace = useCallback(
@@ -450,13 +587,69 @@ export const App: React.FC = () => {
         return;
       }
 
-      if (gameState.gameOver) return;
+      if (gameState.gameOver || (activeMode === 'puzzle' && puzzleStatus !== 'playing')) return;
 
+      const prevSector = getStarSystemForSupernovas(gameState.supernovas);
       const result = placeTile(gameState, row, col, rngRef.current);
       if (!result.placed) return;
 
-      setGameState(result.state);
-      updateBestIfNeeded(result.state.score);
+      if (!onboarded) {
+        setOnboarded(true);
+        markOnboarded();
+      }
+
+      if (activeMode === 'solo' || activeMode === 'daily') {
+        setUndoSnapshot(gameState);
+      }
+
+      const nextSector = getStarSystemForSupernovas(result.state.supernovas);
+      const newSectorName = nextSector.id !== prevSector.id ? nextSector.name : null;
+
+      let finalState = result.state;
+      if (activeMode === 'puzzle' && activePuzzle) {
+        const won = activePuzzle.checkWin(result.state, result);
+        if (won) {
+          setPuzzleStatus('won');
+          setSolvedPuzzleIds(markPuzzleSolved(activePuzzle.id));
+          playSectorAdvanceSound(mutedRef.current);
+        } else if (result.state.moves >= activePuzzle.maxMoves) {
+          setPuzzleStatus('lost');
+        } else {
+          const nextIdx = result.state.moves;
+          finalState = {
+            ...result.state,
+            currentPiece: activePuzzle.pieces[nextIdx] ?? result.state.currentPiece,
+            nextPiece: activePuzzle.pieces[nextIdx + 1] ?? result.state.nextPiece,
+            holdUsedThisTurn: true,
+          };
+        }
+      }
+
+      setGameState(finalState);
+      updateBestIfNeeded(
+        finalState.score,
+        finalState.supernovas,
+        finalState.moves,
+        Boolean(finalState.hardMode),
+      );
+
+      if (activeMode !== 'puzzle') {
+        const hasCross = result.constellations.some((c) => c.multiplier >= 2);
+        setProfileStats(
+          updateProfileStats((prev) => ({
+            ...prev,
+            gamesPlayed: prev.gamesPlayed + (gameState.moves === 0 ? 1 : 0),
+            totalMoves: prev.totalMoves + 1,
+            totalSupernovas: prev.totalSupernovas + result.explosions.length,
+            totalConstellations: prev.totalConstellations + result.constellations.length,
+            maxCombo: Math.max(prev.maxCombo, result.chainCount),
+            maxSupernovasInRun: Math.max(prev.maxSupernovasInRun, finalState.supernovas),
+            nebulaEarnedCount: prev.nebulaEarnedCount + (result.nebulaEarned ? 1 : 0),
+            crossCount: prev.crossCount + (hasCross ? 1 : 0),
+          })),
+        );
+      }
+
       triggerFx(
         result.mergedCells,
         result.mergingTiles,
@@ -465,7 +658,23 @@ export const App: React.FC = () => {
         result.pointsGained,
         result.starsCreated,
         result.chainCount,
+        result.constellations,
+        result.nebulaEarned,
+        newSectorName,
+        result.hardModeDoubleBonus,
       );
+
+      if (activeMode === 'vs-cpu' && result.explosions.length > 0) {
+        setCpuOpponentState((prevCpu) => {
+          if (!prevCpu || prevCpu.gameOver) return prevCpu;
+          let updated = prevCpu;
+          for (let i = 0; i < result.explosions.length; i++) {
+            const disrupted = injectDebrisTile(updated, cpuRngRef.current);
+            updated = disrupted.state;
+          }
+          return updated;
+        });
+      }
 
       if (activeMode === 'coop-local') {
         setLocalTurn((prev) => (prev === 0 ? 1 : 0));
@@ -520,6 +729,7 @@ export const App: React.FC = () => {
     setBlackHoleMode(false);
     setGameState(res.state);
     playMoveSound(mutedRef.current);
+    triggerHaptic('tap');
   }, [activeMode, gameState, mpModalOpen, mySlot, onlineTurn, peerNotice, rulesOpen]);
 
   const handleBlackHoleTarget = useCallback(
@@ -539,12 +749,78 @@ export const App: React.FC = () => {
       }
       const res = applyBlackHole(gameState, row, col);
       if (!res.used) return;
+      if (activeMode === 'solo' || activeMode === 'daily') {
+        setUndoSnapshot(gameState);
+      }
       setBlackHoleMode(false);
       setGameState(res.state);
-      playSupernovaSound(mutedRef.current);
+      playBlackHoleSound(mutedRef.current);
+      triggerHaptic('blackhole');
     },
     [activeMode, gameState, mpModalOpen, mySlot, onlineTurn, peerNotice, rulesOpen],
   );
+
+  const handleUndo = useCallback(() => {
+    if (
+      (activeMode !== 'solo' && activeMode !== 'daily') ||
+      undoRemaining <= 0 ||
+      !undoSnapshot
+    ) {
+      return;
+    }
+    setBlackHoleMode(false);
+    setGameState(undoSnapshot);
+    setUndoSnapshot(null);
+    setUndoRemaining((prev) => Math.max(0, prev - 1));
+    setFx(EMPTY_FX);
+    playMoveSound(mutedRef.current);
+    triggerHaptic('tap');
+  }, [activeMode, undoRemaining, undoSnapshot]);
+
+  // Android hardware/gesture Back button closes modals or cancels Black Hole before minimizing
+  useEffect(() => {
+    return registerAndroidBackHandler(() => {
+      if (rulesOpen) {
+        setRulesOpen(false);
+        return true;
+      }
+      if (profileModalOpen) {
+        setProfileModalOpen(false);
+        return true;
+      }
+      if (puzzlesModalOpen) {
+        setPuzzlesModalOpen(false);
+        return true;
+      }
+      if (cpuModalOpen) {
+        setCpuModalOpen(false);
+        return true;
+      }
+      if (dailyModalOpen) {
+        setDailyModalOpen(false);
+        return true;
+      }
+      if (mpModalOpen) {
+        setMpModalOpen(false);
+        if (waitingForPeer) closeSocket();
+        return true;
+      }
+      if (blackHoleMode) {
+        setBlackHoleMode(false);
+        return true;
+      }
+      return false;
+    });
+  }, [
+    blackHoleMode,
+    closeSocket,
+    dailyModalOpen,
+    mpModalOpen,
+    profileModalOpen,
+    puzzlesModalOpen,
+    rulesOpen,
+    waitingForPeer,
+  ]);
 
   // Keyboard cursor navigation (Arrow keys / WASD) + Enter/Space to fix piece
   useEffect(() => {
@@ -643,9 +919,9 @@ export const App: React.FC = () => {
     rulesOpen,
   ]);
 
-  // Competitive Blitz 3-min countdown timer
+  // Competitive Blitz 3-min countdown timer (online & vs CPU)
   useEffect(() => {
-    if (activeMode !== 'comp-online' || !compEndsAt) {
+    if ((activeMode !== 'comp-online' && activeMode !== 'vs-cpu') || !compEndsAt) {
       setCompSecondsLeft(null);
       return;
     }
@@ -655,7 +931,11 @@ export const App: React.FC = () => {
       if (rem === 0) {
         setGameState((prev) => {
           if (prev.gameOver) return prev;
-          if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+          if (
+            activeMode === 'comp-online' &&
+            wsRef.current &&
+            wsRef.current.readyState === WebSocket.OPEN
+          ) {
             wsRef.current.send(
               JSON.stringify({
                 type: 'comp_progress',
@@ -669,6 +949,11 @@ export const App: React.FC = () => {
           }
           return { ...prev, gameOver: true };
         });
+        if (activeMode === 'vs-cpu') {
+          setCpuOpponentState((prev) =>
+            prev && !prev.gameOver ? { ...prev, gameOver: true } : prev,
+          );
+        }
       }
     };
     tick();
@@ -676,18 +961,149 @@ export const App: React.FC = () => {
     return () => window.clearInterval(id);
   }, [activeMode, compEndsAt]);
 
-  const startSolo = () => {
+  // Auto-Play mode: CPU plays live on the main board
+  useEffect(() => {
+    if (activeMode !== 'autoplay' || cpuAutoPaused || gameState.gameOver) return;
+    if (cpuModalOpen || rulesOpen || profileModalOpen || puzzlesModalOpen) return;
+
+    const timer = window.setTimeout(() => {
+      const action = chooseCpuAction(gameState, cpuDifficulty, rngRef.current);
+      if (action.type === 'place') {
+        const prevSector = getStarSystemForSupernovas(gameState.supernovas);
+        const res = placeTile(gameState, action.row, action.col, rngRef.current, action.orientation);
+        if (!res.placed) return;
+        const nextSector = getStarSystemForSupernovas(res.state.supernovas);
+        const newSectorName = nextSector.id !== prevSector.id ? nextSector.name : null;
+        setGameState(res.state);
+        triggerFx(
+          res.mergedCells,
+          res.mergingTiles,
+          res.placedCells,
+          res.explosions,
+          res.pointsGained,
+          res.starsCreated,
+          res.chainCount,
+          res.constellations,
+          res.nebulaEarned,
+          newSectorName,
+          res.hardModeDoubleBonus,
+        );
+      } else if (action.type === 'hold') {
+        const res = swapHoldPiece(gameState, rngRef.current);
+        if (res.swapped) setGameState(res.state);
+      } else if (action.type === 'black_hole') {
+        const res = applyBlackHole(gameState, action.row, action.col);
+        if (res.used) {
+          setGameState(res.state);
+          playBlackHoleSound(mutedRef.current);
+        }
+      }
+    }, cpuAutoSpeedMs);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    activeMode,
+    cpuAutoPaused,
+    cpuAutoSpeedMs,
+    cpuDifficulty,
+    cpuModalOpen,
+    gameState,
+    profileModalOpen,
+    puzzlesModalOpen,
+    rulesOpen,
+    triggerFx,
+  ]);
+
+  // Competitive vs CPU: AI opponent plays its own seeded board in real time
+  useEffect(() => {
+    if (activeMode !== 'vs-cpu' || !cpuOpponentState || cpuOpponentState.gameOver) return;
+    if (cpuModalOpen || rulesOpen || profileModalOpen || puzzlesModalOpen) return;
+
+    const timer = window.setTimeout(() => {
+      const action = chooseCpuAction(cpuOpponentState, cpuDifficulty, cpuRngRef.current);
+      if (action.type === 'place') {
+        const res = placeTile(
+          cpuOpponentState,
+          action.row,
+          action.col,
+          cpuRngRef.current,
+          action.orientation,
+        );
+        if (!res.placed) return;
+        setCpuOpponentState(res.state);
+        const ev =
+          res.explosions.length > 0
+            ? `Supernova +${res.explosionPoints}`
+            : res.starsCreated > 0
+              ? 'Formou ★!'
+              : res.chainCount >= 2
+                ? `Combo ×${res.chainCount}!`
+                : null;
+        if (ev) setCpuLastEvent(ev);
+
+        if (res.explosions.length > 0) {
+          setGameState((prevPlayer) => {
+            if (prevPlayer.gameOver) return prevPlayer;
+            let updated = prevPlayer;
+            for (let i = 0; i < res.explosions.length; i++) {
+              updated = injectDebrisTile(updated, rngRef.current).state;
+            }
+            return updated;
+          });
+          setFx((prev) => ({
+            ...prev,
+            lastBanner: `☄️ ${CPU_DIFFICULTY_LABEL[cpuDifficulty]} enviou detrito!`,
+          }));
+          triggerHaptic('danger');
+        }
+      } else if (action.type === 'hold') {
+        const res = swapHoldPiece(cpuOpponentState, cpuRngRef.current);
+        if (res.swapped) setCpuOpponentState(res.state);
+      } else if (action.type === 'black_hole') {
+        const res = applyBlackHole(cpuOpponentState, action.row, action.col);
+        if (res.used) {
+          setCpuOpponentState(res.state);
+          setCpuLastEvent('Usou 🕳️!');
+        }
+      }
+    }, CPU_THINK_MS[cpuDifficulty]);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    activeMode,
+    cpuDifficulty,
+    cpuModalOpen,
+    cpuOpponentState,
+    profileModalOpen,
+    puzzlesModalOpen,
+    rulesOpen,
+  ]);
+
+  const startSoloWithHardMode = (useHard: boolean) => {
     closeSocket();
     rngRef.current = Math.random;
     setCompEndsAt(null);
     setCompSecondsLeft(null);
     setBlackHoleMode(false);
     setShareCopied(false);
+    setHardMode(useHard);
     setActiveMode('solo');
-    setGameState(createInitialState());
+    setGameState(createInitialState(Math.random, { hardMode: useHard }));
+    setUndoSnapshot(null);
+    setUndoRemaining(1);
     setBeatRecordThisRun(false);
     setCursorPos(null);
     setFx(EMPTY_FX);
+  };
+
+  const startSolo = () => {
+    startSoloWithHardMode(hardMode);
+  };
+
+  const toggleHardMode = () => {
+    const next = !hardMode;
+    startSoloWithHardMode(next);
+    triggerHaptic('tap');
   };
 
   const startDaily = () => {
@@ -700,6 +1116,8 @@ export const App: React.FC = () => {
     setShareCopied(false);
     setActiveMode('daily');
     setGameState(createInitialState(seeded));
+    setUndoSnapshot(null);
+    setUndoRemaining(1);
     setBeatRecordThisRun(false);
     setCursorPos(null);
     setFx(EMPTY_FX);
@@ -708,17 +1126,19 @@ export const App: React.FC = () => {
   const handleShareResult = async () => {
     const text = buildShareSummary({
       isDaily: activeMode === 'daily',
+      hardMode: Boolean(gameState.hardMode),
       dayNumber: dailyInfo.dayNumber,
       score: gameState.score,
       supernovas: gameState.supernovas,
       moves: gameState.moves,
     });
-    try {
-      await navigator.clipboard.writeText(text);
+    const outcome = await shareOrCopy({
+      title: activeMode === 'daily' ? `AstroTuxa Diário #${dailyInfo.dayNumber}` : 'AstroTuxa',
+      text,
+    });
+    if (outcome !== 'failed') {
       setShareCopied(true);
       window.setTimeout(() => setShareCopied(false), 2200);
-    } catch {
-      // Fallback: ignore if clipboard API unavailable
     }
   };
 
@@ -737,7 +1157,71 @@ export const App: React.FC = () => {
     savePlayerName(name);
   };
 
-  const handleCreateRoom = (mode: MultiplayerMode, format: CompFormat) => {
+  const startCpuGame = (config: {
+    mode: CpuModeType;
+    difficulty: CpuDifficulty;
+    compFormat: CompFormat;
+    hardMode: boolean;
+    speedMs: number;
+  }) => {
+    closeSocket();
+    setCpuModalOpen(false);
+    setCpuDifficulty(config.difficulty);
+    setCpuAutoSpeedMs(config.speedMs);
+    setCpuAutoPaused(false);
+    setCompFormat(config.compFormat);
+    setBlackHoleMode(false);
+    setShareCopied(false);
+    setUndoSnapshot(null);
+    setUndoRemaining(0);
+    setBeatRecordThisRun(false);
+    setCursorPos(null);
+    setFx(EMPTY_FX);
+
+    if (config.mode === 'autoplay') {
+      rngRef.current = Math.random;
+      setCompEndsAt(null);
+      setCompSecondsLeft(null);
+      setCpuOpponentState(null);
+      setCpuLastEvent(null);
+      setActiveMode('autoplay');
+      setGameState(createInitialState(Math.random, { hardMode: config.hardMode }));
+    } else {
+      const seed = Math.floor(Math.random() * 2147483647) + 1;
+      const pRng = createSeededRng(seed);
+      const cRng = createSeededRng(seed);
+      rngRef.current = pRng;
+      cpuRngRef.current = cRng;
+      const endsAt = config.compFormat === 'blitz' ? Date.now() + 180_000 : null;
+      setCompEndsAt(endsAt);
+      setCompSecondsLeft(endsAt ? 180 : null);
+      setCpuLastEvent(null);
+      setActiveMode('vs-cpu');
+      setGameState(createInitialState(pRng, { hardMode: config.hardMode }));
+      setCpuOpponentState(createInitialState(cRng, { hardMode: config.hardMode }));
+    }
+  };
+
+  const startPuzzle = (puzzle: CuratedPuzzle) => {
+    closeSocket();
+    rngRef.current = Math.random;
+    setCompEndsAt(null);
+    setCompSecondsLeft(null);
+    setBlackHoleMode(false);
+    setShareCopied(false);
+    setPuzzlesModalOpen(false);
+    setActivePuzzle(puzzle);
+    setPuzzleStatus('playing');
+    setActiveMode('puzzle');
+    setGameState(createPuzzleInitialState(puzzle));
+    setUndoSnapshot(null);
+    setUndoRemaining(0);
+    setBeatRecordThisRun(false);
+    setCursorPos(null);
+    setFx(EMPTY_FX);
+  };
+
+  const handleCreateRoom = (mode: MultiplayerMode, format: CompFormat, useHard: boolean) => {
     const cleanName = playerName.trim() || pickRandomAstronomyName();
     setPlayerName(cleanName);
     savePlayerName(cleanName);
@@ -747,6 +1231,7 @@ export const App: React.FC = () => {
           type: 'create_room',
           mode,
           compFormat: format,
+          hardMode: useHard,
           name: cleanName,
         }),
       );
@@ -794,10 +1279,32 @@ export const App: React.FC = () => {
       return;
     }
 
+    if (activeMode === 'puzzle' && activePuzzle) {
+      startPuzzle(activePuzzle);
+      return;
+    }
+
+    if (activeMode === 'vs-cpu' || activeMode === 'autoplay') {
+      startCpuGame({
+        mode: activeMode,
+        difficulty: cpuDifficulty,
+        compFormat,
+        hardMode: Boolean(gameState.hardMode),
+        speedMs: cpuAutoSpeedMs,
+      });
+      return;
+    }
+
     rngRef.current = Math.random;
     setBlackHoleMode(false);
     setShareCopied(false);
-    setGameState(createInitialState());
+    setUndoSnapshot(null);
+    setUndoRemaining(activeMode === 'solo' ? 1 : 0);
+    setGameState(
+      createInitialState(Math.random, {
+        hardMode: activeMode === 'solo' ? hardMode : false,
+      }),
+    );
     setBeatRecordThisRun(false);
     setCursorPos(null);
     setFx(EMPTY_FX);
@@ -821,6 +1328,8 @@ export const App: React.FC = () => {
   const isMyCoopTurn = activeMode !== 'coop-online' || onlineTurn === mySlot;
   const boardDisabled =
     gameState.gameOver ||
+    activeMode === 'autoplay' ||
+    (activeMode === 'puzzle' && puzzleStatus !== 'playing') ||
     (activeMode === 'coop-online' && (!isMyCoopTurn || Boolean(peerNotice)));
 
   const handleCursorPointerDown = useCallback(
@@ -896,14 +1405,81 @@ export const App: React.FC = () => {
       ? `Vez de ${currentOnlinePlayer?.name || 'Oponente'}...`
       : null;
 
+  const cpuOpponentProxy: RemotePlayer | null =
+    activeMode === 'vs-cpu' && cpuOpponentState
+      ? {
+          slot: 1,
+          name: `🤖 ${CPU_DIFFICULTY_LABEL[cpuDifficulty]}`,
+          score: cpuOpponentState.score,
+          supernovas: cpuOpponentState.supernovas,
+          moves: cpuOpponentState.moves,
+          gameOver: cpuOpponentState.gameOver,
+          lastEvent: cpuLastEvent,
+        }
+      : null;
+
+  const activeOpponent = activeMode === 'vs-cpu' ? cpuOpponentProxy : opponent;
+  const isCompMode = activeMode === 'comp-online' || activeMode === 'vs-cpu';
   const compBothFinished =
-    activeMode === 'comp-online' && gameState.gameOver && Boolean(opponent?.gameOver);
-  const compDiff = opponent ? gameState.score - opponent.score : 0;
+    isCompMode && gameState.gameOver && Boolean(activeOpponent?.gameOver);
+  const compDiff = activeOpponent ? gameState.score - activeOpponent.score : 0;
 
   const isDouble = gameState.currentPiece.kind === 'double';
+  const starSystem = getStarSystemForSupernovas(gameState.supernovas);
+  const supportsUndo = activeMode === 'solo' || activeMode === 'daily';
+  const canUndo = supportsUndo && undoRemaining > 0 && Boolean(undoSnapshot) && !gameState.gameOver;
 
   let overlayNode: React.ReactNode = null;
-  if (peerNotice) {
+  if (activeMode === 'puzzle' && activePuzzle && puzzleStatus !== 'playing') {
+    const currentIdx = CURATED_PUZZLES.findIndex((p) => p.id === activePuzzle.id);
+    const nextPuzzle =
+      currentIdx >= 0 && currentIdx + 1 < CURATED_PUZZLES.length
+        ? CURATED_PUZZLES[currentIdx + 1]
+        : null;
+    overlayNode = (
+      <div className="board-overlay">
+        <div className="overlay-card">
+          <h3>{puzzleStatus === 'won' ? 'Desafio Concluído! ✅' : 'Quase lá!'}</h3>
+          <p className="overlay-sub">
+            {puzzleStatus === 'won'
+              ? `${activePuzzle.title} resolvido com ${gameState.score} pts.`
+              : `Objetivo não atingido em ${activePuzzle.maxMoves} ${
+                  activePuzzle.maxMoves === 1 ? 'jogada' : 'jogadas'
+                }.`}
+          </p>
+          <div className="overlay-actions">
+            {puzzleStatus === 'won' && nextPuzzle ? (
+              <button
+                type="button"
+                className="primary-btn"
+                onClick={() => startPuzzle(nextPuzzle)}
+              >
+                Próximo Desafio →
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="primary-btn"
+                onClick={() => startPuzzle(activePuzzle)}
+              >
+                Tentar novamente
+              </button>
+            )}
+            <button
+              type="button"
+              className="secondary-btn"
+              onClick={() => setPuzzlesModalOpen(true)}
+            >
+              Lista de Desafios
+            </button>
+            <button type="button" className="ghost-btn" onClick={startSolo}>
+              Voltar ao Solo
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  } else if (peerNotice) {
     overlayNode = (
       <div className="board-overlay">
         <div className="overlay-card">
@@ -919,7 +1495,7 @@ export const App: React.FC = () => {
     overlayNode = (
       <div className="board-overlay">
         <div className="overlay-card">
-          {activeMode === 'comp-online' && opponent ? (
+          {isCompMode && activeOpponent ? (
             <>
               <h3>
                 {compBothFinished
@@ -932,8 +1508,8 @@ export const App: React.FC = () => {
               </h3>
               <p className="overlay-sub">
                 {compBothFinished
-                  ? `${myPlayer?.name || 'Você'}: ${gameState.score} × ${opponent.name}: ${opponent.score}`
-                  : `Você fez ${gameState.score} pts. Aguardando ${opponent.name} terminar (${opponent.score} pts)...`}
+                  ? `${myPlayer?.name || 'Você'}: ${gameState.score} × ${activeOpponent.name}: ${activeOpponent.score}`
+                  : `Você fez ${gameState.score} pts. Aguardando ${activeOpponent.name} terminar (${activeOpponent.score} pts)...`}
               </p>
             </>
           ) : (
@@ -954,8 +1530,17 @@ export const App: React.FC = () => {
                 : 'Jogar novamente'}
             </button>
             <button type="button" className="secondary-btn" onClick={handleShareResult}>
-              {shareCopied ? 'Copiado ✓' : 'Copiar resultado'}
+              {shareCopied ? 'Copiado ✓' : 'Compartilhar'}
             </button>
+            {activeMode === 'daily' && (
+              <button
+                type="button"
+                className="secondary-btn"
+                onClick={() => setDailyModalOpen(true)}
+              >
+                🏆 Top 10 Diário
+              </button>
+            )}
             {(activeMode === 'coop-online' || activeMode === 'comp-online') && (
               <button type="button" className="ghost-btn" onClick={startSolo}>
                 Sair da sala
@@ -968,7 +1553,7 @@ export const App: React.FC = () => {
   }
 
   return (
-    <div className="app-shell">
+    <div className="app-shell" data-sector={starSystem.id}>
       <div className="starfield" aria-hidden="true" />
 
       <main className="game-column">
@@ -976,6 +1561,33 @@ export const App: React.FC = () => {
           <div className="top-bar-row">
             <h1 className="brand-title">ASTROTUXA</h1>
             <div className="top-actions">
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => setCpuModalOpen(true)}
+                aria-label="Modo CPU"
+                title="Modo CPU (Competitivo vs IA ou Auto-Play)"
+              >
+                🤖
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => setPuzzlesModalOpen(true)}
+                aria-label="Desafios offline"
+                title="Desafios Cósmicos (Puzzles offline)"
+              >
+                🧩
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => setProfileModalOpen(true)}
+                aria-label="Perfil e conquistas"
+                title="Perfil Cósmico e Conquistas"
+              >
+                🏆
+              </button>
               <button
                 type="button"
                 className="icon-btn"
@@ -1002,9 +1614,13 @@ export const App: React.FC = () => {
               <span className="score-label">PONTOS</span>
               <span className="score-value">{gameState.score}</span>
             </div>
-            <div className="score-box score-best">
-              <span className="score-label">RECORDE</span>
-              <span className="score-value">{bestScore}</span>
+            <div className={`score-box score-best ${gameState.hardMode ? 'is-hard-best' : ''}`}>
+              <span className="score-label">
+                {gameState.hardMode ? 'RECORDE 🔥' : 'RECORDE'}
+              </span>
+              <span className="score-value">
+                {gameState.hardMode ? hardBestScore : bestScore}
+              </span>
             </div>
           </div>
         </header>
@@ -1042,12 +1658,60 @@ export const App: React.FC = () => {
           </button>
         </nav>
 
+        {activeMode === 'solo' && (
+          <section
+            className={`status-strip solo-mode-strip ${gameState.hardMode ? 'is-hard-mode' : ''}`}
+            aria-live="polite"
+          >
+            <span className="solo-mode-desc">
+              {gameState.hardMode
+                ? '🔥 Hard Mode • Sem girar • Duplas ×2'
+                : 'Modo Padrão • Toque na peça dupla para girar'}
+            </span>
+            <button
+              type="button"
+              className={`hard-toggle-btn ${gameState.hardMode ? 'is-active' : ''}`}
+              onClick={toggleHardMode}
+              aria-pressed={Boolean(gameState.hardMode)}
+              title="Hard Mode: desativa rotação das peças e dobra toda a pontuação de peças duplas"
+            >
+              {gameState.hardMode ? '🔥 Hard ON' : '🔥 Hard'}
+            </button>
+          </section>
+        )}
+
+        {activeMode === 'puzzle' && activePuzzle && (
+          <section className="status-strip puzzle-strip" aria-live="polite">
+            <div className="puzzle-strip-copy">
+              <strong>🧩 {activePuzzle.title}</strong>
+              <span>{activePuzzle.objective}</span>
+            </div>
+            <button
+              type="button"
+              className="daily-rank-btn"
+              onClick={() => setPuzzlesModalOpen(true)}
+            >
+              Lista
+            </button>
+          </section>
+        )}
+
         {activeMode === 'daily' && (
           <section className="status-strip daily-strip" aria-live="polite">
-            <span className="daily-badge">✦ Diário #{dailyInfo.dayNumber}</span>
-            <span className="daily-best">
-              Melhor hoje: <strong>{dailyBest}</strong>
+            <span className="daily-badge">
+              ✦ Diário #{dailyInfo.dayNumber}
+              {dailyStreak > 0 ? ` • 🔥${dailyStreak}d` : ''}
             </span>
+            <span className="daily-best">
+              Melhor: <strong>{dailyBest}</strong>
+            </span>
+            <button
+              type="button"
+              className="daily-rank-btn"
+              onClick={() => setDailyModalOpen(true)}
+            >
+              🏆 Top 10
+            </button>
           </section>
         )}
 
@@ -1073,11 +1737,43 @@ export const App: React.FC = () => {
                 ? `Sua vez (${myPlayer?.name || 'Você'})`
                 : `Vez de ${currentOnlinePlayer?.name || 'Oponente'}`}
             </div>
-            {roomCode && <span className="room-pill">Sala {roomCode}</span>}
+            {roomCode && (
+              <span className="room-pill">
+                Sala {roomCode}
+                {gameState.hardMode ? ' 🔥' : ''}
+              </span>
+            )}
           </section>
         )}
 
-        {activeMode === 'comp-online' && opponent && (
+        {activeMode === 'autoplay' && (
+          <section className="status-strip solo-mode-strip" aria-live="polite">
+            <span className="solo-mode-desc">
+              🤖 Auto-Play • {CPU_DIFFICULTY_LABEL[cpuDifficulty]}
+              {gameState.hardMode ? ' • 🔥' : ''}
+            </span>
+            <div className="autoplay-controls">
+              <button
+                type="button"
+                className="daily-rank-btn"
+                onClick={() =>
+                  setCpuAutoSpeedMs((prev) => (prev === 1000 ? 500 : prev === 500 ? 250 : 1000))
+                }
+              >
+                {cpuAutoSpeedMs / 1000}s
+              </button>
+              <button
+                type="button"
+                className="hard-toggle-btn"
+                onClick={() => setCpuAutoPaused((prev) => !prev)}
+              >
+                {cpuAutoPaused ? '▶ Retomar' : '⏸ Pausar'}
+              </button>
+            </div>
+          </section>
+        )}
+
+        {isCompMode && activeOpponent && (
           <section className="status-strip comp-strip" aria-live="polite">
             <div className="comp-player">
               <span className="comp-name">{myPlayer?.name || 'Você'}</span>
@@ -1098,13 +1794,18 @@ export const App: React.FC = () => {
                 </span>
               )}
               {roomCode && <span className="comp-room">Sala {roomCode}</span>}
+              {activeMode === 'vs-cpu' && (
+                <span className="comp-room">{gameState.hardMode ? '🔥 Hard' : 'Offline'}</span>
+              )}
             </div>
             <div className="comp-player comp-opponent">
               <span className="comp-name">
-                {opponent.name} {opponent.gameOver ? '🏁' : ''}
+                {activeOpponent.name} {activeOpponent.gameOver ? '🏁' : ''}
               </span>
-              <span className="comp-score">{opponent.score}</span>
-              {opponent.lastEvent && <span className="comp-event">{opponent.lastEvent}</span>}
+              <span className="comp-score">{activeOpponent.score}</span>
+              {activeOpponent.lastEvent && (
+                <span className="comp-event">{activeOpponent.lastEvent}</span>
+              )}
             </div>
           </section>
         )}
@@ -1113,6 +1814,12 @@ export const App: React.FC = () => {
           {fx.lastBanner && (
             <div className="banner-slot" aria-live="polite">
               <div className="cosmic-banner">{fx.lastBanner}</div>
+            </div>
+          )}
+
+          {!onboarded && activeMode === 'solo' && gameState.moves === 0 && !fx.lastBanner && (
+            <div className="onboarding-hint" aria-live="polite">
+              Toque ou arraste para encaixar • 3 iguais evoluem
             </div>
           )}
 
@@ -1125,6 +1832,7 @@ export const App: React.FC = () => {
             mergingTiles={fx.mergingTiles}
             placedCells={fx.placedCells}
             explosions={fx.explosions}
+            constellations={fx.constellations}
             moveSeq={fx.moveSeq}
             disabled={boardDisabled}
             blackHoleMode={blackHoleMode}
@@ -1158,9 +1866,9 @@ export const App: React.FC = () => {
 
           <button
             type="button"
-            className={`cursor-rotate-btn is-draggable ${isDouble ? 'is-rotatable' : ''} ${
-              dragOverlay ? 'is-dragging' : ''
-            }`}
+            className={`cursor-rotate-btn is-draggable ${isDouble && !gameState.hardMode ? 'is-rotatable' : ''} ${
+              gameState.hardMode && isDouble ? 'is-rotation-locked' : ''
+            } ${dragOverlay ? 'is-dragging' : ''}`}
             onPointerDown={handleCursorPointerDown}
             onKeyDown={(e) => {
               if (e.key === 'Enter' || e.key === ' ') {
@@ -1171,13 +1879,20 @@ export const App: React.FC = () => {
             disabled={boardDisabled}
             aria-label={
               isDouble
-                ? 'Girar ou arrastar peça dupla do cursor'
+                ? gameState.hardMode
+                  ? 'Arrastar peça dupla travada (Hard Mode: sem rotação, pontuação ×2)'
+                  : 'Girar ou arrastar peça dupla do cursor'
                 : 'Arrastar peça do cursor para o tabuleiro'
             }
           >
             <div className="cursor-piece-stage" key={`cur-${gameState.moves}`}>
               <CursorPiecePreview piece={gameState.currentPiece} />
-              {isDouble && <span className="rotate-badge" aria-hidden="true">↻</span>}
+              {isDouble && !gameState.hardMode && (
+                <span className="rotate-badge" aria-hidden="true">↻</span>
+              )}
+              {isDouble && gameState.hardMode && (
+                <span className="lock-badge" aria-hidden="true">🔒×2</span>
+              )}
             </div>
           </button>
 
@@ -1210,11 +1925,24 @@ export const App: React.FC = () => {
 
         <footer className="action-bar">
           <div className="stats-inline">
-            <span>Jogadas: <strong>{gameState.moves}</strong></span>
-            <span>Supernovas: <strong>{gameState.supernovas}</strong></span>
+            <span className="sector-pill" title="Setor estelar atual (avança com Supernovas)">
+              {starSystem.icon} {starSystem.name}
+            </span>
+            <span>💥×<strong>{gameState.supernovas}</strong></span>
           </div>
 
           <div className="action-buttons">
+            {supportsUndo && (
+              <button
+                type="button"
+                className="secondary-btn undo-btn"
+                onClick={handleUndo}
+                disabled={!canUndo}
+                title="Desfazer a última jogada (1× por partida no Solo e Diário)"
+              >
+                ↩ {undoRemaining}
+              </button>
+            )}
             <button type="button" className="secondary-btn" onClick={handleRestart}>
               {activeMode === 'coop-online' || activeMode === 'comp-online'
                 ? 'Revanche'
@@ -1233,6 +1961,7 @@ export const App: React.FC = () => {
         open={mpModalOpen}
         mode={mpModalMode}
         compFormat={compFormat}
+        roomHardMode={roomHardMode}
         playerName={playerName}
         initialJoinCode={initialJoinCode}
         roomCode={roomCode}
@@ -1241,6 +1970,7 @@ export const App: React.FC = () => {
         connecting={connecting}
         onChangeName={handleNameChange}
         onChangeCompFormat={setCompFormat}
+        onChangeRoomHardMode={setRoomHardMode}
         onCreateRoom={handleCreateRoom}
         onJoinRoom={handleJoinRoom}
         onStartLocalCoop={handleStartLocalCoop}
@@ -1252,6 +1982,43 @@ export const App: React.FC = () => {
       />
 
       <RulesModal open={rulesOpen} onClose={() => setRulesOpen(false)} />
+
+      <ProfileModal
+        open={profileModalOpen}
+        bestScore={bestScore}
+        hardBestScore={hardBestScore}
+        dailyStreak={dailyStreak}
+        puzzlesSolvedCount={solvedPuzzleIds.length}
+        totalPuzzlesCount={CURATED_PUZZLES.length}
+        stats={profileStats}
+        onClose={() => setProfileModalOpen(false)}
+      />
+
+      <PuzzlesModal
+        open={puzzlesModalOpen}
+        solvedIds={solvedPuzzleIds}
+        activePuzzleId={activeMode === 'puzzle' ? activePuzzle?.id ?? null : null}
+        onSelectPuzzle={startPuzzle}
+        onClose={() => setPuzzlesModalOpen(false)}
+      />
+
+      <CpuModal
+        open={cpuModalOpen}
+        onStartCpu={startCpuGame}
+        onClose={() => setCpuModalOpen(false)}
+      />
+
+      <DailyLeaderboardModal
+        open={dailyModalOpen}
+        dailyInfo={dailyInfo}
+        currentScore={gameState.score}
+        dailyBest={dailyBest}
+        supernovas={gameState.supernovas}
+        moves={gameState.moves}
+        defaultName={playerName}
+        onNameChange={handleNameChange}
+        onClose={() => setDailyModalOpen(false)}
+      />
 
       {dragOverlay && (
         <div

@@ -4,7 +4,7 @@ VERSION := latest
 PUBLIC_IMG = ryukinix/$(DOCKER_IMG):$(VERSION)
 PORT ?= 8764
 
-.PHONY: version install-deps lint check build dev server docker-build docker-run docker-shell docker-publish deploy android-sync android-apk
+.PHONY: version install-deps lint check build dev server docker-build docker-run docker-shell docker-publish deploy android-sync android-apk android-aab
 
 version:
 	@echo $(APP_VERSION)
@@ -49,3 +49,6 @@ android-sync:
 
 android-apk: android-sync
 	DOCKER_BUILDKIT=1 docker build -f Dockerfile.android --target apk-out --output type=local,dest=. .
+
+android-aab: android-sync
+	DOCKER_BUILDKIT=1 docker build -f Dockerfile.android --target aab-out --output type=local,dest=. .

@@ -17,9 +17,34 @@
 export const GRID_SIZE = 6;
 export const MAX_NUMBER_TILE = 6;
 export const STAR_VALUE = 7;
+export const NEBULA_VALUE = 8;
 export const SUPERNOVA_MULTIPLIER = 7;
 export const MIN_ALIGN_COUNT = 3;
 export const MAX_BLACK_HOLE_CHARGES = 2;
+export const NEBULA_COMBO_THRESHOLD = 3;
+
+/**
+ * Return the Constellation score multiplier for an aligned group of `count` tiles.
+ * - 3 tiles: x1
+ * - 4 tiles (line, L, or T): x1.5
+ * - 5+ tiles (extended T, cross, or long line): x2
+ */
+export function getConstellationMultiplier(count) {
+  if (count >= 5) return 2;
+  if (count === 4) return 1.5;
+  return 1;
+}
+
+/**
+ * Create a single Nebula Wildcard piece (✦), awarded when achieving Combo x3+.
+ */
+export function createNebulaPiece() {
+  return {
+    kind: 'single',
+    values: [NEBULA_VALUE],
+    orientation: 0,
+  };
+}
 
 const ORIENTATION_OFFSETS = [
   [0, 1],  // 0: right  ([a][b])
@@ -122,9 +147,10 @@ export function pickRandomValue(rng = Math.random, board = null) {
 }
 
 /**
- * Pick a random cursor piece: either single (45%) or rotatable double (55%).
+ * Pick a random cursor piece: either single (45%) or double (55%).
+ * In Hard Mode, double pieces spawn with a random fixed orientation (0..3) since rotation is locked.
  */
-export function pickRandomPiece(rng = Math.random, board = null) {
+export function pickRandomPiece(rng = Math.random, board = null, hardMode = false) {
   const isDouble = rng() < 0.55;
   if (!isDouble) {
     return {
@@ -136,7 +162,7 @@ export function pickRandomPiece(rng = Math.random, board = null) {
   return {
     kind: 'double',
     values: [pickRandomValue(rng, board), pickRandomValue(rng, board)],
-    orientation: 0,
+    orientation: hardMode ? Math.floor(rng() * 4) % 4 : 0,
   };
 }
 
@@ -219,27 +245,46 @@ export function countAdjacentEmptyPairs(board) {
 }
 
 /**
- * Return true if `piece` has at least one valid placement anywhere on `board` (in any orientation).
+ * Return true if `piece` has at least one valid placement anywhere on `board`.
+ * When `hardMode` is true, double pieces cannot be rotated so only pairs matching
+ * the piece's fixed axis (horizontal vs vertical) are valid.
  */
-export function canPlacePieceAnywhere(board, piece) {
+export function canPlacePieceAnywhere(board, piece, hardMode = false) {
   if (piece.kind === 'single') {
     return getEmptyCells(board).length > 0;
   }
-  return countAdjacentEmptyPairs(board) > 0;
+  if (!hardMode) {
+    return countAdjacentEmptyPairs(board) > 0;
+  }
+  const ori = ((piece.orientation % 4) + 4) % 4;
+  const isVertical = ori === 1 || ori === 3;
+  for (let r = 0; r < GRID_SIZE; r++) {
+    for (let c = 0; c < GRID_SIZE; c++) {
+      if (board[r][c] !== null) continue;
+      if (isVertical) {
+        if (r + 1 < GRID_SIZE && board[r + 1][c] === null) return true;
+      } else {
+        if (c + 1 < GRID_SIZE && board[r][c + 1] === null) return true;
+      }
+    }
+  }
+  return false;
 }
 
 /**
  * Create a fresh initial game state with an empty 6x6 board and current/next cursor pieces.
  */
-export function createInitialState(rng = Math.random) {
+export function createInitialState(rng = Math.random, options = {}) {
+  const hardMode = Boolean(options?.hardMode);
   const board = createEmptyBoard();
   return {
     board,
-    currentPiece: pickRandomPiece(rng, board),
-    nextPiece: pickRandomPiece(rng, board),
+    currentPiece: pickRandomPiece(rng, board, hardMode),
+    nextPiece: pickRandomPiece(rng, board, hardMode),
     heldPiece: null,
     holdUsedThisTurn: false,
     blackHoleCharges: 0,
+    hardMode,
     score: 0,
     moves: 0,
     supernovas: 0,
@@ -252,7 +297,8 @@ export function createInitialState(rng = Math.random) {
  * Return true if the player has at least one legal move (placement, Orbit swap, or Black Hole).
  */
 export function hasAnyLegalAction(state) {
-  if (canPlacePieceAnywhere(state.board, state.currentPiece)) return true;
+  const hardMode = Boolean(state.hardMode);
+  if (canPlacePieceAnywhere(state.board, state.currentPiece, hardMode)) return true;
   if ((state.blackHoleCharges ?? 0) > 0) {
     for (let r = 0; r < GRID_SIZE; r++) {
       for (let c = 0; c < GRID_SIZE; c++) {
@@ -262,7 +308,7 @@ export function hasAnyLegalAction(state) {
   }
   if (!state.holdUsedThisTurn) {
     const candidate = state.heldPiece ?? state.nextPiece;
-    if (candidate && canPlacePieceAnywhere(state.board, candidate)) return true;
+    if (candidate && canPlacePieceAnywhere(state.board, candidate, hardMode)) return true;
   }
   return false;
 }
@@ -351,16 +397,48 @@ function findAdjacentStars(board, row, col) {
 }
 
 /**
+ * Resolve the best concrete tile value (1..7) for a Nebula Wildcard (✦) placed at `(row, col)`.
+ * Prefers triggering a Star Supernova first, otherwise picks the highest-scoring 3+ alignment,
+ * or falls back to MAX_NUMBER_TILE (6) if no immediate merge exists.
+ */
+function resolveNebulaValue(board, row, col) {
+  const original = board[row][col];
+  if (findAdjacentStars(board, row, col).length > 0) {
+    return STAR_VALUE;
+  }
+
+  let bestValue = MAX_NUMBER_TILE;
+  let bestScore = -1;
+
+  for (let v = MAX_NUMBER_TILE; v >= 1; v--) {
+    board[row][col] = { id: original.id, value: v };
+    const aligned = findAlignedLineCells(board, row, col, v);
+    if (aligned.length >= MIN_ALIGN_COUNT) {
+      const score = Math.round(aligned.length * v * getConstellationMultiplier(aligned.length));
+      if (score > bestScore) {
+        bestScore = score;
+        bestValue = v;
+      }
+    }
+  }
+
+  board[row][col] = original;
+  return bestValue;
+}
+
+/**
  * Place the current cursor piece (single or double) at `(row, col)` with optional `orientation`,
- * resolving aligned 3+ merges (pivoting on the placed cell(s), including chain reactions)
- * and Star + Star 3x3 Supernova blasts.
+ * resolving aligned 3+ merges (pivoting on the placed cell(s), including chain reactions),
+ * Constellation bonuses (4+ tiles), Nebula Wildcards (✦), and Star + Star 3x3 Supernova blasts.
  */
 export function placeTile(state, row, col, rng = Math.random, orientationOverride) {
+  const hardMode = Boolean(state.hardMode);
+  const effectiveOrientation = hardMode ? state.currentPiece.orientation : orientationOverride;
   const targetCells = resolvePlacementCells(
     state.currentPiece,
     row,
     col,
-    orientationOverride,
+    effectiveOrientation,
   );
 
   if (
@@ -378,19 +456,33 @@ export function placeTile(state, row, col, rng = Math.random, orientationOverrid
       mergedCells: [],
       mergingTiles: [],
       explosions: [],
+      constellations: [],
       starsCreated: 0,
       chainCount: 0,
+      nebulaEarned: false,
+      nebulaResolvedValue: null,
+      hardModeDoubleBonus: false,
     };
   }
 
   const nextBoard = cloneBoard(state.board);
   let nextTileId = state.nextTileId;
   const placedCells = [];
+  let nebulaResolvedValue = null;
 
   for (const tc of targetCells) {
     const id = nextTileId++;
     nextBoard[tc.row][tc.col] = { id, value: tc.value };
     placedCells.push({ row: tc.row, col: tc.col, value: tc.value, id });
+  }
+
+  for (const pc of placedCells) {
+    if (pc.value === NEBULA_VALUE) {
+      const resolved = resolveNebulaValue(nextBoard, pc.row, pc.col);
+      nextBoard[pc.row][pc.col] = { id: pc.id, value: resolved };
+      pc.value = resolved;
+      nebulaResolvedValue = resolved;
+    }
   }
 
   let mergePoints = 0;
@@ -400,6 +492,7 @@ export function placeTile(state, row, col, rng = Math.random, orientationOverrid
   const mergedPivotMap = new Map();
   const mergingTiles = [];
   const explosions = [];
+  const constellations = [];
 
   // Resolve merges in synchronous waves across all placed pivots so that when a double piece
   // with different values triggers two independent merges, both are resolved and scored
@@ -439,7 +532,20 @@ export function placeTile(state, row, col, rng = Math.random, orientationOverrid
           starsCreated += 1;
         }
 
-        mergePoints += m.aligned.length * m.value;
+        const basePts = m.aligned.length * m.value;
+        const mult = getConstellationMultiplier(m.aligned.length);
+        const awardedPts = Math.round(basePts * mult);
+        mergePoints += awardedPts;
+
+        if (mult > 1) {
+          constellations.push({
+            pivot: { row: pr, col: pc },
+            cells: m.aligned.map((pos) => ({ row: pos.row, col: pos.col })),
+            multiplier: mult,
+            value: m.value,
+            bonusPoints: awardedPts - basePts,
+          });
+        }
 
         for (const pos of m.aligned) {
           const tile = nextBoard[pos.row][pos.col];
@@ -565,8 +671,25 @@ export function placeTile(state, row, col, rng = Math.random, orientationOverrid
   const totalChains = wave;
 
   const nextCurrentPiece = state.nextPiece;
-  const nextUpcomingPiece = pickRandomPiece(rng, nextBoard);
+  const nebulaEarned =
+    totalChains >= NEBULA_COMBO_THRESHOLD &&
+    nextCurrentPiece.values[0] !== NEBULA_VALUE;
+  const nextUpcomingPiece = nebulaEarned
+    ? createNebulaPiece()
+    : pickRandomPiece(rng, nextBoard, hardMode);
+
+  // Hard Mode: double-piece placements cannot be rotated, so ALL points they score are doubled (x2).
+  const isHardDouble = hardMode && state.currentPiece.kind === 'double';
+  if (isHardDouble) {
+    mergePoints *= 2;
+    explosionPoints *= 2;
+    for (const exp of explosions) {
+      exp.points *= 2;
+    }
+  }
   const pointsGained = mergePoints + explosionPoints;
+  const hardModeDoubleBonus = isHardDouble && pointsGained > 0;
+
   const nextBlackHoleCharges = Math.min(
     MAX_BLACK_HOLE_CHARGES,
     (state.blackHoleCharges ?? 0) + explosions.length,
@@ -580,6 +703,7 @@ export function placeTile(state, row, col, rng = Math.random, orientationOverrid
     heldPiece,
     holdUsedThisTurn: false,
     blackHoleCharges: nextBlackHoleCharges,
+    hardMode,
     score: state.score + pointsGained,
     moves: state.moves + 1,
     supernovas: state.supernovas + explosions.length,
@@ -598,8 +722,12 @@ export function placeTile(state, row, col, rng = Math.random, orientationOverrid
     mergedCells: survivingMergedCells,
     mergingTiles,
     explosions,
+    constellations,
     starsCreated,
     chainCount: totalChains,
+    nebulaEarned,
+    nebulaResolvedValue,
+    hardModeDoubleBonus,
   };
 }
 
@@ -612,16 +740,21 @@ export function swapHoldPiece(state, rng = Math.random) {
     return { swapped: false, state };
   }
 
-  const storedPiece = { ...state.currentPiece, orientation: 0 };
+  const hardMode = Boolean(state.hardMode);
+  const storedPiece = hardMode
+    ? { ...state.currentPiece }
+    : { ...state.currentPiece, orientation: 0 };
   let nextCurrentPiece;
   let nextUpcomingPiece;
 
   if (state.heldPiece) {
-    nextCurrentPiece = { ...state.heldPiece, orientation: 0 };
+    nextCurrentPiece = hardMode
+      ? { ...state.heldPiece }
+      : { ...state.heldPiece, orientation: 0 };
     nextUpcomingPiece = state.nextPiece;
   } else {
     nextCurrentPiece = state.nextPiece;
-    nextUpcomingPiece = pickRandomPiece(rng, state.board);
+    nextUpcomingPiece = pickRandomPiece(rng, state.board, hardMode);
   }
 
   const nextState = {
@@ -745,6 +878,7 @@ export function previewPlacement(board, piece, row, col) {
       willExplode: false,
       explosionCells: [],
       pointsGained: 0,
+      nebulaResolvedValue: null,
     };
   }
 
@@ -767,5 +901,6 @@ export function previewPlacement(board, piece, row, col) {
     willExplode: res.explosions.length > 0,
     explosionCells: Array.from(expMap.values()),
     pointsGained: res.pointsGained,
+    nebulaResolvedValue: res.nebulaResolvedValue,
   };
 }

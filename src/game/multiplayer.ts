@@ -43,6 +43,7 @@ export type ServerMessage =
       code: string;
       mode: MultiplayerMode;
       compFormat?: CompFormat;
+      hardMode?: boolean;
       slot: number;
       players: RemotePlayer[];
     }
@@ -51,6 +52,7 @@ export type ServerMessage =
       code: string;
       mode: MultiplayerMode;
       compFormat?: CompFormat;
+      hardMode?: boolean;
       seed?: number | null;
       endsAt?: number | null;
       slot: number;

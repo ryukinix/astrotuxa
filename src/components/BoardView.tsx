@@ -1,11 +1,14 @@
 import React, { useMemo, useRef } from 'react';
 import {
   GRID_SIZE,
+  NEBULA_VALUE,
+  STAR_VALUE,
   countAdjacentEmptyPairs,
   previewPlacement,
   resolvePlacementCells,
   type Board,
   type CellCoord,
+  type ConstellationEvent,
   type CursorPiece,
   type MergingTile,
   type PlacedCell,
@@ -28,6 +31,7 @@ interface BoardViewProps {
   mergingTiles: MergingTile[];
   placedCells: PlacedCell[];
   explosions: SupernovaEvent[];
+  constellations?: ConstellationEvent[];
   moveSeq: number;
   disabled?: boolean;
   blackHoleMode?: boolean;
@@ -47,6 +51,7 @@ export const BoardView: React.FC<BoardViewProps> = ({
   mergingTiles,
   placedCells,
   explosions,
+  constellations = [],
   moveSeq,
   disabled = false,
   blackHoleMode = false,
@@ -318,6 +323,16 @@ export const BoardView: React.FC<BoardViewProps> = ({
                 }
               >
                 <TileView value={pc.value} />
+                {previewCells.valid &&
+                  pc.value === NEBULA_VALUE &&
+                  placementPreview?.nebulaResolvedValue && (
+                    <span className="nebula-preview-badge">
+                      →{' '}
+                      {placementPreview.nebulaResolvedValue === STAR_VALUE
+                        ? '★'
+                        : placementPreview.nebulaResolvedValue}
+                    </span>
+                  )}
               </div>
             ))}
 
@@ -393,6 +408,45 @@ export const BoardView: React.FC<BoardViewProps> = ({
               <div className="fusion-ring fusion-ring-2" />
             </div>
           ))}
+
+          {/* Glowing Constellation connector lines for 4+ tile alignments (L, T, Cross) */}
+          {constellations.length > 0 && (
+            <svg
+              key={`const-${moveSeq}`}
+              className="constellation-svg"
+              viewBox="0 0 600 600"
+              preserveAspectRatio="none"
+              aria-hidden="true"
+            >
+              {constellations.map((c, ci) => {
+                const px = c.pivot.col * 100 + 50;
+                const py = c.pivot.row * 100 + 50;
+                return (
+                  <g key={`cg-${ci}`}>
+                    {c.cells.map((cell, li) => (
+                      <line
+                        key={`cl-${li}`}
+                        x1={cell.col * 100 + 50}
+                        y1={cell.row * 100 + 50}
+                        x2={px}
+                        y2={py}
+                        className="constellation-line"
+                      />
+                    ))}
+                    {c.cells.map((cell, di) => (
+                      <circle
+                        key={`cd-${di}`}
+                        cx={cell.col * 100 + 50}
+                        cy={cell.row * 100 + 50}
+                        r="8"
+                        className="constellation-node"
+                      />
+                    ))}
+                  </g>
+                );
+              })}
+            </svg>
+          )}
 
           {/* Supernova 3x3 epicenter shockwave + nearby tiles visibly blasted & vaporized */}
           {explosions.map((exp, idx) => (

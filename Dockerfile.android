@@ -25,10 +25,16 @@ RUN yes | sdkmanager --licenses > /dev/null 2>&1 || true && \
 
 WORKDIR /work
 COPY android ./android
-COPY node_modules/@capacitor/android ./node_modules/@capacitor/android
+COPY node_modules/@capacitor ./node_modules/@capacitor
 
 WORKDIR /work/android
-RUN chmod +x ./gradlew && ./gradlew assembleDebug --no-daemon
+RUN --mount=type=cache,target=/root/.gradle chmod +x ./gradlew && ./gradlew assembleDebug --no-daemon
 
 FROM scratch AS apk-out
 COPY --from=android-builder /work/android/app/build/outputs/apk/debug/app-debug.apk /astrotuxa-debug.apk
+
+FROM android-builder AS aab-builder
+RUN --mount=type=cache,target=/root/.gradle ./gradlew bundleRelease --no-daemon
+
+FROM scratch AS aab-out
+COPY --from=aab-builder /work/android/app/build/outputs/bundle/release/app-release.aab /astrotuxa-release-unsigned.aab
