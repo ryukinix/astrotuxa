@@ -1,8 +1,6 @@
 import React, { useMemo, useRef } from 'react';
 import {
   GRID_SIZE,
-  NEBULA_VALUE,
-  STAR_VALUE,
   countAdjacentEmptyPairs,
   previewPlacement,
   resolvePlacementCells,
@@ -323,16 +321,6 @@ export const BoardView: React.FC<BoardViewProps> = ({
                 }
               >
                 <TileView value={pc.value} />
-                {previewCells.valid &&
-                  pc.value === NEBULA_VALUE &&
-                  placementPreview?.nebulaResolvedValue && (
-                    <span className="nebula-preview-badge">
-                      →{' '}
-                      {placementPreview.nebulaResolvedValue === STAR_VALUE
-                        ? '★'
-                        : placementPreview.nebulaResolvedValue}
-                    </span>
-                  )}
               </div>
             ))}
 

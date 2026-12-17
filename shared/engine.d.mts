@@ -1,14 +1,10 @@
 export const GRID_SIZE: number;
 export const MAX_NUMBER_TILE: number;
 export const STAR_VALUE: number;
-export const NEBULA_VALUE: number;
 export const SUPERNOVA_MULTIPLIER: number;
 export const MIN_ALIGN_COUNT: number;
-export const MAX_BLACK_HOLE_CHARGES: number;
-export const NEBULA_COMBO_THRESHOLD: number;
 
 export function getConstellationMultiplier(count: number): number;
-export function createNebulaPiece(): CursorPiece;
 
 export interface ConstellationEvent {
   pivot: { row: number; col: number };
@@ -39,7 +35,6 @@ export interface GameState {
   nextPiece: CursorPiece;
   heldPiece?: CursorPiece | null;
   holdUsedThisTurn?: boolean;
-  blackHoleCharges?: number;
   hardMode?: boolean;
   score: number;
   moves: number;
@@ -102,8 +97,6 @@ export interface PlaceResult {
   constellations: ConstellationEvent[];
   starsCreated: number;
   chainCount: number;
-  nebulaEarned: boolean;
-  nebulaResolvedValue: number | null;
   hardModeDoubleBonus: boolean;
 }
 
@@ -148,15 +141,6 @@ export function swapHoldPiece(
   state: GameState,
   rng?: () => number,
 ): { swapped: boolean; state: GameState };
-export function applyBlackHole(
-  state: GameState,
-  row: number,
-  col: number,
-): {
-  used: boolean;
-  destroyedTile: { id: number; value: number; row: number; col: number } | null;
-  state: GameState;
-};
 export function findAlignedLineCells(
   board: Board,
   row: number,
@@ -177,7 +161,6 @@ export interface PlacementPreview {
   willExplode: boolean;
   explosionCells: { row: number; col: number }[];
   pointsGained: number;
-  nebulaResolvedValue: number | null;
 }
 
 export function previewPlacement(

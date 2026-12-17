@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useState } from 'react';
 import type { ProfileStats } from '../game/storage';
+import { loadDailyHistory } from '../game/daily';
 import { getStarSystemForSupernovas } from '../game/starSystems';
 
 interface ProfileModalProps {
@@ -31,8 +32,11 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   stats,
   onClose,
 }) => {
+  const [tab, setTab] = useState<'overview' | 'history'>('overview');
+
   if (!open) return null;
 
+  const history = loadDailyHistory();
   const furthestSector = getStarSystemForSupernovas(stats.maxSupernovasInRun);
 
   const achievements: AchievementDef[] = [
@@ -58,11 +62,11 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
       unlocked: stats.crossCount >= 1,
     },
     {
-      id: 'nebula',
-      icon: '🌌',
-      title: 'Domador de Nebulosas',
-      desc: 'Desbloqueie uma Nebulosa (Combo ×3+)',
-      unlocked: stats.nebulaEarnedCount >= 1 || stats.maxCombo >= 3,
+      id: 'combo',
+      icon: '⚡',
+      title: 'Reação em Cadeia',
+      desc: 'Alcance um Combo ×3 ou maior',
+      unlocked: stats.maxCombo >= 3,
     },
     {
       id: 'galactic',
@@ -106,51 +110,93 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
           </button>
         </div>
 
-        <div className="profile-stats-grid">
-          <div className="profile-stat-box">
-            <span className="profile-stat-label">Recorde Padrão</span>
-            <strong className="profile-stat-val">{bestScore.toLocaleString('pt-BR')}</strong>
-          </div>
-          <div className="profile-stat-box is-hard">
-            <span className="profile-stat-label">🔥 Recorde Hard</span>
-            <strong className="profile-stat-val">{hardBestScore.toLocaleString('pt-BR')}</strong>
-          </div>
-          <div className="profile-stat-box">
-            <span className="profile-stat-label">Streak Diário</span>
-            <strong className="profile-stat-val">🔥 {dailyStreak}d</strong>
-          </div>
-          <div className="profile-stat-box">
-            <span className="profile-stat-label">Supernovas</span>
-            <strong className="profile-stat-val">💥 {stats.totalSupernovas}</strong>
-          </div>
-          <div className="profile-stat-box">
-            <span className="profile-stat-label">Maior Combo</span>
-            <strong className="profile-stat-val">×{Math.max(1, stats.maxCombo)}</strong>
-          </div>
-          <div className="profile-stat-box">
-            <span className="profile-stat-label">Setor Máximo</span>
-            <strong className="profile-stat-val profile-stat-sm">
-              {furthestSector.icon} {furthestSector.name}
-            </strong>
-          </div>
+        <div className="daily-modal-tabs" role="tablist">
+          <button
+            type="button"
+            className={`daily-modal-tab ${tab === 'overview' ? 'active' : ''}`}
+            onClick={() => setTab('overview')}
+          >
+            Recordes & Conquistas
+          </button>
+          <button
+            type="button"
+            className={`daily-modal-tab ${tab === 'history' ? 'active' : ''}`}
+            onClick={() => setTab('history')}
+          >
+            📅 Histórico Diário
+          </button>
         </div>
 
-        <h3 className="profile-section-title">
-          Conquistas ({unlockedCount}/{achievements.length})
-        </h3>
-        <div className="achievements-grid">
-          {achievements.map((a) => (
-            <div key={a.id} className={`achievement-item ${a.unlocked ? 'is-unlocked' : ''}`}>
-              <span className="achievement-icon" aria-hidden="true">
-                {a.unlocked ? a.icon : '🔒'}
-              </span>
-              <div className="achievement-copy">
-                <strong>{a.title}</strong>
-                <span>{a.desc}</span>
+        {tab === 'overview' ? (
+          <>
+            <div className="profile-stats-grid">
+              <div className="profile-stat-box">
+                <span className="profile-stat-label">Recorde Padrão</span>
+                <strong className="profile-stat-val">{bestScore.toLocaleString('pt-BR')}</strong>
+              </div>
+              <div className="profile-stat-box is-hard">
+                <span className="profile-stat-label">🔥 Recorde Hard</span>
+                <strong className="profile-stat-val">{hardBestScore.toLocaleString('pt-BR')}</strong>
+              </div>
+              <div className="profile-stat-box">
+                <span className="profile-stat-label">Streak Diário</span>
+                <strong className="profile-stat-val">🔥 {dailyStreak}d</strong>
+              </div>
+              <div className="profile-stat-box">
+                <span className="profile-stat-label">Supernovas</span>
+                <strong className="profile-stat-val">💥 {stats.totalSupernovas}</strong>
+              </div>
+              <div className="profile-stat-box">
+                <span className="profile-stat-label">Maior Combo</span>
+                <strong className="profile-stat-val">×{Math.max(1, stats.maxCombo)}</strong>
+              </div>
+              <div className="profile-stat-box">
+                <span className="profile-stat-label">Setor Máximo</span>
+                <strong className="profile-stat-val profile-stat-sm">
+                  {furthestSector.icon} {furthestSector.name}
+                </strong>
               </div>
             </div>
-          ))}
-        </div>
+
+            <h3 className="profile-section-title">
+              Conquistas ({unlockedCount}/{achievements.length})
+            </h3>
+            <div className="achievements-grid">
+              {achievements.map((a) => (
+                <div key={a.id} className={`achievement-item ${a.unlocked ? 'is-unlocked' : ''}`}>
+                  <span className="achievement-icon" aria-hidden="true">
+                    {a.unlocked ? a.icon : '🔒'}
+                  </span>
+                  <div className="achievement-copy">
+                    <strong>{a.title}</strong>
+                    <span>{a.desc}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </>
+        ) : (
+          <div className="daily-history-panel">
+            {history.length === 0 ? (
+              <p className="daily-empty-note">
+                Você ainda não registrou nenhuma partida no modo Diário.
+              </p>
+            ) : (
+              <ul className="daily-rank-list">
+                {history.map((item) => (
+                  <li key={item.dateKey} className="daily-rank-row">
+                    <span className="daily-rank-pos">#{item.dayNumber}</span>
+                    <span className="daily-rank-name">{item.dateKey}</span>
+                    <span className="daily-rank-meta">💥×{item.supernovas}</span>
+                    <strong className="daily-rank-score">
+                      {item.bestScore.toLocaleString('pt-BR')}
+                    </strong>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

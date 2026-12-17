@@ -2,10 +2,15 @@ import React, { useEffect, useState } from 'react';
 import { getPublicOrigin, type CompFormat, type MultiplayerMode } from '../game/multiplayer';
 import { pickRandomAstronomyName } from '../game/astronomyNames';
 import { shareOrCopy } from '../game/native';
+import type { CpuDifficulty } from '../game/cpu';
+
+export type HubTab = 'coop' | 'comp' | 'cpu';
+export type CpuModeType = 'vs-cpu' | 'autoplay';
 
 interface MultiplayerModalProps {
   open: boolean;
   mode: MultiplayerMode;
+  initialTab?: HubTab;
   compFormat: CompFormat;
   roomHardMode: boolean;
   playerName: string;
@@ -20,6 +25,13 @@ interface MultiplayerModalProps {
   onCreateRoom: (mode: MultiplayerMode, compFormat: CompFormat, hardMode: boolean) => void;
   onJoinRoom: (code: string) => void;
   onStartLocalCoop: () => void;
+  onStartCpu: (config: {
+    mode: CpuModeType;
+    difficulty: CpuDifficulty;
+    compFormat: CompFormat;
+    hardMode: boolean;
+    speedMs: number;
+  }) => void;
   onCancelRoom: () => void;
   onClose: () => void;
 }
@@ -27,6 +39,7 @@ interface MultiplayerModalProps {
 export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
   open,
   mode,
+  initialTab,
   compFormat,
   roomHardMode,
   playerName,
@@ -41,11 +54,24 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
   onCreateRoom,
   onJoinRoom,
   onStartLocalCoop,
+  onStartCpu,
   onCancelRoom,
   onClose,
 }) => {
+  const [tab, setTab] = useState<HubTab>(initialTab ?? mode);
   const [joinCode, setJoinCode] = useState(initialJoinCode);
   const [copied, setCopied] = useState(false);
+
+  // CPU options
+  const [cpuType, setCpuType] = useState<CpuModeType>('vs-cpu');
+  const [cpuDifficulty, setCpuDifficulty] = useState<CpuDifficulty>('medium');
+  const [cpuSpeedMs, setCpuSpeedMs] = useState(500);
+
+  useEffect(() => {
+    if (open) {
+      setTab(initialTab ?? mode);
+    }
+  }, [open, initialTab, mode]);
 
   useEffect(() => {
     if (initialJoinCode) {
@@ -55,9 +81,11 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
 
   if (!open) return null;
 
-  const isCoop = mode === 'coop';
+  const isCoop = tab === 'coop';
+  const isCpu = tab === 'cpu';
+  const activeOnlineMode: MultiplayerMode = isCoop ? 'coop' : 'comp';
   const isInviteJoin = Boolean(initialJoinCode) && !waitingForPeer;
-  const shareUrl = roomCode ? `${getPublicOrigin()}/?room=${roomCode}&mode=${mode}` : '';
+  const shareUrl = roomCode ? `${getPublicOrigin()}/?room=${roomCode}&mode=${activeOnlineMode}` : '';
 
   const handleCopy = async () => {
     if (!shareUrl) return;
@@ -73,20 +101,46 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
   };
 
   return (
-    <div className="modal-backdrop" onClick={onClose} role="dialog" aria-modal="true" aria-label="Multiplayer AstroTuxa">
-      <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+    <div
+      className="modal-backdrop"
+      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Multiplayer e CPU"
+    >
+      <div className="modal-card rules-modal-card" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
-          <h2>{isCoop ? 'Modo Colaborativo' : 'Modo Competitivo'}</h2>
+          <h2>{isInviteJoin ? 'Entrar na Sala' : 'Multiplayer & CPU'}</h2>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="Fechar">
             ✕
           </button>
         </div>
 
-        <p className="modal-desc">
-          {isCoop
-            ? 'Cada jogador faz uma jogada por vez no mesmo tabuleiro 6×6 para alcançar a maior pontuação juntos.'
-            : 'Cada jogador joga no seu próprio tabuleiro 6×6 em tempo real, acompanhando a pontuação do oponente ao vivo.'}
-        </p>
+        {!waitingForPeer && !isInviteJoin && (
+          <div className="format-picker format-picker-3 hub-tabs" role="tablist">
+            <button
+              type="button"
+              className={`format-pill ${tab === 'coop' ? 'is-active' : ''}`}
+              onClick={() => setTab('coop')}
+            >
+              Colaborativo
+            </button>
+            <button
+              type="button"
+              className={`format-pill ${tab === 'comp' ? 'is-active' : ''}`}
+              onClick={() => setTab('comp')}
+            >
+              Competitivo
+            </button>
+            <button
+              type="button"
+              className={`format-pill ${tab === 'cpu' ? 'is-active' : ''}`}
+              onClick={() => setTab('cpu')}
+            >
+              🤖 CPU
+            </button>
+          </div>
+        )}
 
         {waitingForPeer && roomCode ? (
           <div className="waiting-box">
@@ -97,7 +151,7 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
             </p>
             <div className="waiting-actions">
               <button type="button" className="primary-btn" onClick={handleCopy}>
-                {copied ? 'Link copiado ✓' : 'Copiar link de convite'}
+                {copied ? 'Link copiado ✓' : 'Compartilhar link'}
               </button>
               <button type="button" className="secondary-btn" onClick={onCancelRoom}>
                 Cancelar sala
@@ -147,6 +201,126 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
               {connecting ? 'Entrando...' : `Entrar na sala ${initialJoinCode}`}
             </button>
           </form>
+        ) : isCpu ? (
+          <div className="mp-form">
+            <div className="format-picker" role="group" aria-label="Tipo de modo CPU">
+              <button
+                type="button"
+                className={`format-pill ${cpuType === 'vs-cpu' ? 'is-active' : ''}`}
+                onClick={() => setCpuType('vs-cpu')}
+              >
+                ⚔️ Competitivo vs CPU
+              </button>
+              <button
+                type="button"
+                className={`format-pill ${cpuType === 'autoplay' ? 'is-active' : ''}`}
+                onClick={() => setCpuType('autoplay')}
+              >
+                👁️ Auto-Play
+              </button>
+            </div>
+
+            <label className="field-label">Dificuldade da IA</label>
+            <div className="format-picker format-picker-3" role="group" aria-label="Dificuldade CPU">
+              <button
+                type="button"
+                className={`format-pill ${cpuDifficulty === 'easy' ? 'is-active' : ''}`}
+                onClick={() => setCpuDifficulty('easy')}
+              >
+                Fácil
+              </button>
+              <button
+                type="button"
+                className={`format-pill ${cpuDifficulty === 'medium' ? 'is-active' : ''}`}
+                onClick={() => setCpuDifficulty('medium')}
+              >
+                Médio
+              </button>
+              <button
+                type="button"
+                className={`format-pill ${cpuDifficulty === 'hard' ? 'is-active' : ''}`}
+                onClick={() => setCpuDifficulty('hard')}
+              >
+                Difícil
+              </button>
+            </div>
+
+            {cpuType === 'vs-cpu' ? (
+              <div className="format-picker" role="group" aria-label="Formato vs CPU">
+                <button
+                  type="button"
+                  className={`format-pill ${compFormat === 'survival' ? 'is-active' : ''}`}
+                  onClick={() => onChangeCompFormat('survival')}
+                >
+                  Sobrevivência
+                </button>
+                <button
+                  type="button"
+                  className={`format-pill ${compFormat === 'blitz' ? 'is-active' : ''}`}
+                  onClick={() => onChangeCompFormat('blitz')}
+                >
+                  ⚡ Blitz 3 min
+                </button>
+              </div>
+            ) : (
+              <div className="format-picker format-picker-3" role="group" aria-label="Velocidade">
+                <button
+                  type="button"
+                  className={`format-pill ${cpuSpeedMs === 1000 ? 'is-active' : ''}`}
+                  onClick={() => setCpuSpeedMs(1000)}
+                >
+                  1.0s
+                </button>
+                <button
+                  type="button"
+                  className={`format-pill ${cpuSpeedMs === 500 ? 'is-active' : ''}`}
+                  onClick={() => setCpuSpeedMs(500)}
+                >
+                  0.5s
+                </button>
+                <button
+                  type="button"
+                  className={`format-pill ${cpuSpeedMs === 250 ? 'is-active' : ''}`}
+                  onClick={() => setCpuSpeedMs(250)}
+                >
+                  0.25s
+                </button>
+              </div>
+            )}
+
+            <div className="format-picker" role="group" aria-label="Dificuldade Hard Mode">
+              <button
+                type="button"
+                className={`format-pill ${!roomHardMode ? 'is-active' : ''}`}
+                onClick={() => onChangeRoomHardMode(false)}
+              >
+                Padrão
+              </button>
+              <button
+                type="button"
+                className={`format-pill ${roomHardMode ? 'is-active is-hard' : ''}`}
+                onClick={() => onChangeRoomHardMode(true)}
+              >
+                🔥 Hard (Duplas ×2)
+              </button>
+            </div>
+
+            <button
+              type="button"
+              className="primary-btn full-width"
+              onClick={() =>
+                onStartCpu({
+                  mode: cpuType,
+                  difficulty: cpuDifficulty,
+                  compFormat,
+                  hardMode: roomHardMode,
+                  speedMs: cpuSpeedMs,
+                })
+              }
+            >
+              {cpuType === 'vs-cpu' ? 'Iniciar Duelo vs CPU' : 'Iniciar Auto-Play'}
+            </button>
+          </div>
         ) : (
           <div className="mp-form">
             <label className="field-label">
@@ -215,7 +389,7 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
                 type="button"
                 className="primary-btn full-width"
                 disabled={connecting}
-                onClick={() => onCreateRoom(mode, compFormat, roomHardMode)}
+                onClick={() => onCreateRoom(activeOnlineMode, compFormat, roomHardMode)}
               >
                 {connecting ? 'Conectando...' : 'Criar sala online'}
               </button>

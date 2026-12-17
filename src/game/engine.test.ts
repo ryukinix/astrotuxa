@@ -1,13 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import {
   GRID_SIZE,
-  NEBULA_VALUE,
   STAR_VALUE,
-  applyBlackHole,
   countAdjacentEmptyPairs,
   createEmptyBoard,
   createInitialState,
-  createNebulaPiece,
   createSeededRng,
   getSpawnWeights,
   injectDebrisTile,
@@ -376,8 +373,7 @@ describe('AstroTuxa 6x6 single & double cursor placement engine', () => {
     expect(countAdjacentEmptyPairs(almostFull)).toBe(2);
   });
 
-  it('supports Orbit (Hold) once per turn and Black Hole charges earned from Supernovas', () => {
-    // 1. Orbit (Hold) stores current piece and promotes next piece, usable once per turn
+  it('supports Orbit (Hold) once per turn without consuming the turn', () => {
     const gridEmpty = Array.from({ length: 6 }, () => Array<number | null>(6).fill(null));
     const st0 = makeState(gridEmpty, single(1), dbl(2, 3));
     const hold1 = swapHoldPiece(st0, () => 0.1);
@@ -389,23 +385,6 @@ describe('AstroTuxa 6x6 single & double cursor placement engine', () => {
     // Second hold in the same turn is blocked
     const holdAgain = swapHoldPiece(hold1.state, () => 0.1);
     expect(holdAgain.swapped).toBe(false);
-
-    // 2. Supernova awards +1 Black Hole charge (capped at 2) and Black Hole vaporizes a tile
-    const gridSup = Array.from({ length: 6 }, () => Array<number | null>(6).fill(null));
-    gridSup[2][1] = 6;
-    gridSup[2][2] = 6;
-    gridSup[1][3] = STAR_VALUE;
-    gridSup[5][5] = 4; // outside 3x3 blast
-    const supRes = placeTile(makeState(gridSup, single(6), single(1)), 2, 3, () => 0.9);
-    expect(supRes.explosions.length).toBe(1);
-    expect(supRes.state.blackHoleCharges).toBe(1);
-    expect(supRes.state.holdUsedThisTurn).toBe(false);
-
-    const bhRes = applyBlackHole(supRes.state, 5, 5);
-    expect(bhRes.used).toBe(true);
-    expect(bhRes.destroyedTile?.value).toBe(4);
-    expect(bhRes.state.board[5][5]).toBeNull();
-    expect(bhRes.state.blackHoleCharges).toBe(0);
   });
 
   it('produces identical piece streams with createSeededRng and injects debris on disruption', () => {
@@ -421,7 +400,7 @@ describe('AstroTuxa 6x6 single & double cursor placement engine', () => {
     expect(disrupted.state.board[row][col]?.value).toBe(1);
   });
 
-  it('awards 2x Constellation bonus for 5-tile Cross and grants Nebula Wildcard on Combo x3+', () => {
+  it('awards 2x Constellation bonus for 5-tile Cross', () => {
     // 5-tile Cross of 3s around (2,2) -> base 5*3 = 15, x2 Constellation = 30
     const gridCross = Array.from({ length: 6 }, () => Array<number | null>(6).fill(null));
     gridCross[1][2] = 3;
@@ -432,41 +411,6 @@ describe('AstroTuxa 6x6 single & double cursor placement engine', () => {
     expect(crossRes.mergePoints).toBe(30);
     expect(crossRes.constellations.length).toBe(1);
     expect(crossRes.constellations[0].multiplier).toBe(2);
-
-    // Combo x3 chain: 1->2->3->4 awards a Nebula Wildcard (✦) as nextPiece
-    const gridChain = Array.from({ length: 6 }, () => Array<number | null>(6).fill(null));
-    gridChain[2][0] = 1;
-    gridChain[2][1] = 1;
-    gridChain[0][2] = 2;
-    gridChain[1][2] = 2;
-    gridChain[3][2] = 3;
-    gridChain[4][2] = 3;
-    const chainRes = placeTile(makeState(gridChain, single(1), single(2)), 2, 2, () => 0.5);
-    expect(chainRes.chainCount).toBe(3);
-    expect(chainRes.nebulaEarned).toBe(true);
-    expect(chainRes.state.nextPiece.values).toEqual([NEBULA_VALUE]);
-
-    // Placing Nebula Wildcard adapts to highest-scoring alignment (5s over 1s)
-    const gridNeb = Array.from({ length: 6 }, () => Array<number | null>(6).fill(null));
-    gridNeb[2][0] = 1;
-    gridNeb[2][1] = 1;
-    gridNeb[0][2] = 5;
-    gridNeb[1][2] = 5;
-    const nebRes = placeTile(makeState(gridNeb, createNebulaPiece(), single(1)), 2, 2, () => 0.5);
-    expect(nebRes.nebulaResolvedValue).toBe(5);
-    expect(nebRes.state.board[2][2]?.value).toBe(6);
-
-    // Placing Nebula Wildcard next to a Star detonates a 3x3 Supernova
-    const gridNebStar = Array.from({ length: 6 }, () => Array<number | null>(6).fill(null));
-    gridNebStar[2][1] = STAR_VALUE;
-    const nebStarRes = placeTile(
-      makeState(gridNebStar, createNebulaPiece(), single(1)),
-      2,
-      2,
-      () => 0.5,
-    );
-    expect(nebStarRes.nebulaResolvedValue).toBe(STAR_VALUE);
-    expect(nebStarRes.explosions.length).toBe(1);
   });
 
   it('enforces Hard Mode: locks rotation, checks axis-only placement, and doubles all double-piece points', () => {
@@ -531,7 +475,6 @@ describe('AstroTuxa 6x6 single & double cursor placement engine', () => {
       nextPiece: dbl(2, 3, 0),
       heldPiece: null,
       holdUsedThisTurn: true,
-      blackHoleCharges: 0,
       hardMode: true,
       score: 0,
       moves: 0,

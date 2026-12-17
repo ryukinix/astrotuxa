@@ -1,17 +1,26 @@
 import React from 'react';
-import { NEBULA_VALUE, STAR_VALUE } from '../../shared/engine.mjs';
+import { STAR_VALUE } from '../../shared/engine.mjs';
 import { TILE_CATALOG } from '../game/catalog';
 import { TileView } from './TileView';
 
 interface RulesModalProps {
   open: boolean;
+  puzzlesSolvedCount: number;
+  totalPuzzlesCount: number;
+  onOpenPuzzles: () => void;
   onClose: () => void;
 }
 
-export const RulesModal: React.FC<RulesModalProps> = ({ open, onClose }) => {
+export const RulesModal: React.FC<RulesModalProps> = ({
+  open,
+  puzzlesSolvedCount,
+  totalPuzzlesCount,
+  onOpenPuzzles,
+  onClose,
+}) => {
   if (!open) return null;
 
-  const levels = [1, 2, 3, 4, 5, 6, STAR_VALUE, NEBULA_VALUE];
+  const levels = [1, 2, 3, 4, 5, 6, STAR_VALUE];
 
   return (
     <div
@@ -42,18 +51,11 @@ export const RulesModal: React.FC<RulesModalProps> = ({ open, onClose }) => {
           </li>
           <li>
             <strong>Supernova 3×3:</strong> encostar duas <strong>Estrelas (★)</strong> explode a
-            área 3×3 ao redor com pontuação <strong>(soma × 7)</strong>, avança seu{' '}
-            <strong>Setor Estelar</strong> e concede <strong>+1 carga de Buraco Negro</strong>.
+            área 3×3 ao redor com pontuação <strong>(soma × 7)</strong>.
           </li>
           <li>
-            <strong>Habilidades Táticas:</strong> use <strong>Órbita (◎ / tecla H)</strong> para
-            guardar/trocar a peça atual (1× por turno) e <strong>Buraco Negro (🕳️)</strong> (máx. 2
-            cargas) para vaporizar qualquer peça do grid.
-          </li>
-          <li>
-            <strong>Nebulosa Curinga (✦):</strong> alcançando <strong>Combo ×3+</strong>, sua
-            próxima peça vira uma Nebulosa que se transforma automaticamente na melhor fusão ou
-            Supernova onde for solta.
+            <strong>Órbita (◎ / tecla H):</strong> guarde ou troque a peça atual 1× por jogada para
+            escapar de situações difíceis.
           </li>
           <li>
             <strong>🔥 Hard Mode:</strong> trava a rotação das peças, mas{' '}
@@ -75,19 +77,25 @@ export const RulesModal: React.FC<RulesModalProps> = ({ open, onClose }) => {
 
         <div className="rules-modes">
           <div>
-            <strong>Solo & 🧩 Desafios:</strong> jogue no modo Padrão ou Hard (com 1× Desfazer no
-            Solo e Diário) e resolva puzzles táticos offline.
+            <strong>✦ Diário:</strong> mesma sequência para todos no dia, com{' '}
+            <strong>Top 10</strong> no servidor e <strong>Streak 🔥</strong> no Perfil.
           </div>
           <div>
-            <strong>✦ Diário:</strong> todos recebem a mesma sequência do dia, com{' '}
-            <strong>Streak 🔥</strong>, Histórico local e <strong>Top 10</strong> no servidor.
-          </div>
-          <div>
-            <strong>Colaborativo & Competitivo:</strong> jogue em dupla no mesmo grid ou dispute
-            com seed igual em <strong>Sobrevivência</strong> ou <strong>⚡ Blitz 3 min</strong>{' '}
-            (Supernovas enviam detritos ao rival!).
+            <strong>Multiplayer & CPU:</strong> jogue em dupla (Colaborativo), dispute online
+            (Sobrevivência ou ⚡ Blitz 3 min), ou jogue offline contra a IA (ou assista o Auto-Play).
           </div>
         </div>
+
+        <button
+          type="button"
+          className="secondary-btn full-width rules-puzzles-btn"
+          onClick={() => {
+            onClose();
+            onOpenPuzzles();
+          }}
+        >
+          🧩 Treino & Desafios Offline ({puzzlesSolvedCount}/{totalPuzzlesCount})
+        </button>
 
         <a
           className="rules-github-link"

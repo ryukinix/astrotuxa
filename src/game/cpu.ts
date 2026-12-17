@@ -1,7 +1,6 @@
 import {
   GRID_SIZE,
   STAR_VALUE,
-  applyBlackHole,
   canPlaceAt,
   countAdjacentEmptyPairs,
   placeTile,
@@ -15,7 +14,6 @@ export type CpuDifficulty = 'easy' | 'medium' | 'hard';
 export type CpuAction =
   | { type: 'place'; row: number; col: number; orientation: number; score: number }
   | { type: 'hold' }
-  | { type: 'black_hole'; row: number; col: number }
   | { type: 'none' };
 
 export const CPU_THINK_MS: Record<CpuDifficulty, number> = {
@@ -107,7 +105,6 @@ function listCandidatePlacements(state: GameState): Array<{
         heuristic += res.starsCreated * 520;
         heuristic += res.constellations.length * 180;
         heuristic += Math.max(0, res.chainCount - 1) * 140;
-        if (res.nebulaEarned) heuristic += 260;
         if (res.state.gameOver) heuristic -= 12000;
 
         candidates.push({
@@ -136,36 +133,6 @@ export function chooseCpuAction(
   if (state.gameOver) return { type: 'none' };
 
   const candidates = listCandidatePlacements(state);
-  const currentPairs = countAdjacentEmptyPairs(state.board);
-  const charges = state.blackHoleCharges ?? 0;
-
-  // Use Black Hole when trapped (no valid placement) or in danger on Medium/Hard
-  const shouldConsiderBlackHole =
-    charges > 0 &&
-    (candidates.length === 0 ||
-      (difficulty !== 'easy' && currentPairs <= 2 && (candidates[0]?.score ?? -Infinity) < 120));
-
-  if (shouldConsiderBlackHole) {
-    let bestTarget: { row: number; col: number; gain: number } | null = null;
-    for (let r = 0; r < GRID_SIZE; r++) {
-      for (let c = 0; c < GRID_SIZE; c++) {
-        if (!state.board[r][c]) continue;
-        if (state.board[r][c]!.value === STAR_VALUE && candidates.length > 0) continue;
-        const bh = applyBlackHole(state, r, c);
-        if (!bh.used) continue;
-        const gain =
-          countAdjacentEmptyPairs(bh.state.board) * 20 -
-          (bh.state.gameOver ? 10000 : 0) -
-          (state.board[r][c]!.value * 2);
-        if (!bestTarget || gain > bestTarget.gain) {
-          bestTarget = { row: r, col: c, gain };
-        }
-      }
-    }
-    if (bestTarget) {
-      return { type: 'black_hole', row: bestTarget.row, col: bestTarget.col };
-    }
-  }
 
   // Use Orbit (Hold) if no valid placement exists, or on Hard if Orbit clearly improves the move
   if (!state.holdUsedThisTurn && (candidates.length === 0 || difficulty === 'hard')) {

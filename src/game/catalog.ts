@@ -1,4 +1,4 @@
-import { NEBULA_VALUE, STAR_VALUE } from '../../shared/engine.mjs';
+import { STAR_VALUE } from '../../shared/engine.mjs';
 
 export interface TileMeta {
   value: number;
@@ -15,7 +15,6 @@ export const TILE_CATALOG: Record<number, TileMeta> = {
   5: { value: 5, label: '5', name: 'Gigante Gasoso', shortName: 'Gigante' },
   6: { value: 6, label: '6', name: 'Anã Vermelha', shortName: 'Anã Vermelha' },
   [STAR_VALUE]: { value: STAR_VALUE, label: '★', name: 'Estrela', shortName: 'Estrela' },
-  [NEBULA_VALUE]: { value: NEBULA_VALUE, label: '✦', name: 'Nebulosa Curinga', shortName: 'Nebulosa' },
 };
 
 export function getTileMeta(value: number): TileMeta {

@@ -21,7 +21,6 @@ describe('AstroTuxa CPU heuristic AI', () => {
       nextPiece: { kind: 'single', values: [1], orientation: 0 },
       heldPiece: null,
       holdUsedThisTurn: false,
-      blackHoleCharges: 0,
       hardMode: false,
       score: 0,
       moves: 3,

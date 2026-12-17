@@ -4,7 +4,7 @@ VERSION := latest
 PUBLIC_IMG = ryukinix/$(DOCKER_IMG):$(VERSION)
 PORT ?= 8764
 
-.PHONY: version install-deps lint check build dev server docker-build docker-run docker-shell docker-publish deploy android-sync android-apk android-aab
+.PHONY: version install-deps lint check build dev server docker-build docker-run docker-shell docker-publish publish deploy android-sync android-apk android-aab
 
 version:
 	@echo $(APP_VERSION)
@@ -39,6 +39,8 @@ docker-run: docker-build
 docker-publish: docker-build
 	docker tag $(DOCKER_IMG) $(PUBLIC_IMG)
 	docker push $(PUBLIC_IMG)
+
+publish: docker-publish
 
 deploy: docker-publish
 	ssh starfox -t deploy apply $(DOCKER_IMG)

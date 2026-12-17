@@ -1,6 +1,5 @@
 import {
   GRID_SIZE,
-  NEBULA_VALUE,
   STAR_VALUE,
   createEmptyBoard,
   type CursorPiece,
@@ -89,7 +88,7 @@ export const CURATED_PUZZLES: CuratedPuzzle[] = [
     id: 'p5-chain-combo',
     title: '5. Reação em Cadeia ×3',
     difficulty: 'Médio',
-    objective: 'Dispare um Combo ×3 em 1 única jogada para desbloquear uma Nebulosa!',
+    objective: 'Dispare um Combo ×3 em 1 única jogada!',
     maxMoves: 1,
     tiles: [
       { row: 2, col: 0, value: 1 },
@@ -103,19 +102,18 @@ export const CURATED_PUZZLES: CuratedPuzzle[] = [
     checkWin: (_st, res) => res.chainCount >= 3,
   },
   {
-    id: 'p6-nebula-strike',
-    title: '6. Golpe de Nebulosa',
+    id: 'p6-star-constellation',
+    title: '6. Constelação Estelar',
     difficulty: 'Médio',
-    objective: 'Use a Nebulosa Curinga (✦) para detonar a Supernova 3×3.',
+    objective: 'Forme uma Estrela (★) com Constelação em T (4 peças de valor 6).',
     maxMoves: 1,
     tiles: [
-      { row: 2, col: 2, value: STAR_VALUE },
-      { row: 2, col: 3, value: 5 },
-      { row: 1, col: 2, value: 4 },
-      { row: 3, col: 2, value: 3 },
+      { row: 2, col: 1, value: 6 },
+      { row: 2, col: 3, value: 6 },
+      { row: 3, col: 2, value: 6 },
     ],
-    pieces: [single(NEBULA_VALUE)],
-    checkWin: (st) => st.supernovas >= 1,
+    pieces: [single(6)],
+    checkWin: (_st, res) => res.starsCreated >= 1 && res.constellations.length >= 1,
   },
   {
     id: 'p7-hard-precision',
@@ -168,7 +166,6 @@ export function createPuzzleInitialState(puzzle: CuratedPuzzle): GameState {
     nextPiece,
     heldPiece: null,
     holdUsedThisTurn: true, // disable Orbit inside curated puzzles so move sequence stays exact
-    blackHoleCharges: 0,
     hardMode: Boolean(puzzle.hardMode),
     score: 0,
     moves: 0,

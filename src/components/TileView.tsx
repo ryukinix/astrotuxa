@@ -1,5 +1,5 @@
 import React from 'react';
-import { NEBULA_VALUE, STAR_VALUE } from '../../shared/engine.mjs';
+import { STAR_VALUE } from '../../shared/engine.mjs';
 import { getTileMeta } from '../game/catalog';
 
 interface TileViewProps {
@@ -115,29 +115,6 @@ function CelestialGlyph({ value }: { value: number }) {
           />
         </svg>
       );
-    case NEBULA_VALUE:
-      // Wildcard Nebula spiral vortex
-      return (
-        <svg className="tile-glyph tile-glyph-nebula" viewBox="0 0 48 48" aria-hidden="true">
-          <circle cx="24" cy="24" r="15" fill="none" stroke="currentColor" strokeWidth="1.4" strokeDasharray="6 4" opacity="0.6" />
-          <path
-            d="M24 9 C33 9 39 16 37 25 C35 32 28 36 21 35 C15 34 12 28 14 22"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2.2"
-            strokeLinecap="round"
-            opacity="0.65"
-          />
-          <path
-            d="M24 39 C15 39 9 32 11 23 C13 16 20 12 27 13 C33 14 36 20 34 26"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.6"
-            strokeLinecap="round"
-            opacity="0.45"
-          />
-        </svg>
-      );
     default:
       // Radiant Star (★)
       return (
@@ -163,10 +140,9 @@ function CelestialGlyph({ value }: { value: number }) {
 export const TileView: React.FC<TileViewProps> = ({ value, isNew, isMerged }) => {
   const meta = getTileMeta(value);
   const isStar = value === STAR_VALUE;
-  const isNebula = value === NEBULA_VALUE;
   const classes = [
     'tile',
-    isNebula ? 'tile-nebula' : `tile-v${Math.min(value, STAR_VALUE)}`,
+    `tile-v${Math.min(value, STAR_VALUE)}`,
     isStar ? 'tile-star' : '',
     isNew ? 'tile-new' : '',
     isMerged ? 'tile-merged' : '',

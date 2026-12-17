@@ -5,7 +5,6 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import {
-  applyBlackHole,
   createInitialState,
   placeTile,
   swapHoldPiece,
@@ -467,27 +466,6 @@ wss.on('connection', (ws) => {
 
       const res = swapHoldPiece(room.gameState);
       if (!res.swapped) return;
-      room.gameState = res.state;
-      broadcast(room, {
-        type: 'coop_state',
-        gameState: room.gameState,
-        turnIndex: room.turnIndex,
-      });
-      return;
-    }
-
-    if (msg.type === 'coop_black_hole') {
-      const code = ws._roomCode;
-      const room = code ? rooms.get(code) : null;
-      if (!room || room.mode !== 'coop' || !room.started || !room.gameState) return;
-      const player = room.players.find((p) => p.ws === ws);
-      if (!player || player.slot !== room.turnIndex) return;
-
-      const row = Number(msg.row);
-      const col = Number(msg.col);
-      if (!Number.isInteger(row) || !Number.isInteger(col)) return;
-      const res = applyBlackHole(room.gameState, row, col);
-      if (!res.used) return;
       room.gameState = res.state;
       broadcast(room, {
         type: 'coop_state',

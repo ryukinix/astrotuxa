@@ -17,11 +17,8 @@
 export const GRID_SIZE = 6;
 export const MAX_NUMBER_TILE = 6;
 export const STAR_VALUE = 7;
-export const NEBULA_VALUE = 8;
 export const SUPERNOVA_MULTIPLIER = 7;
 export const MIN_ALIGN_COUNT = 3;
-export const MAX_BLACK_HOLE_CHARGES = 2;
-export const NEBULA_COMBO_THRESHOLD = 3;
 
 /**
  * Return the Constellation score multiplier for an aligned group of `count` tiles.
@@ -33,17 +30,6 @@ export function getConstellationMultiplier(count) {
   if (count >= 5) return 2;
   if (count === 4) return 1.5;
   return 1;
-}
-
-/**
- * Create a single Nebula Wildcard piece (✦), awarded when achieving Combo x3+.
- */
-export function createNebulaPiece() {
-  return {
-    kind: 'single',
-    values: [NEBULA_VALUE],
-    orientation: 0,
-  };
 }
 
 const ORIENTATION_OFFSETS = [
@@ -283,7 +269,6 @@ export function createInitialState(rng = Math.random, options = {}) {
     nextPiece: pickRandomPiece(rng, board, hardMode),
     heldPiece: null,
     holdUsedThisTurn: false,
-    blackHoleCharges: 0,
     hardMode,
     score: 0,
     moves: 0,
@@ -294,18 +279,11 @@ export function createInitialState(rng = Math.random, options = {}) {
 }
 
 /**
- * Return true if the player has at least one legal move (placement, Orbit swap, or Black Hole).
+ * Return true if the player has at least one legal move (placement or Orbit swap).
  */
 export function hasAnyLegalAction(state) {
   const hardMode = Boolean(state.hardMode);
   if (canPlacePieceAnywhere(state.board, state.currentPiece, hardMode)) return true;
-  if ((state.blackHoleCharges ?? 0) > 0) {
-    for (let r = 0; r < GRID_SIZE; r++) {
-      for (let c = 0; c < GRID_SIZE; c++) {
-        if (state.board[r][c] !== null) return true;
-      }
-    }
-  }
   if (!state.holdUsedThisTurn) {
     const candidate = state.heldPiece ?? state.nextPiece;
     if (candidate && canPlacePieceAnywhere(state.board, candidate, hardMode)) return true;
@@ -397,39 +375,9 @@ function findAdjacentStars(board, row, col) {
 }
 
 /**
- * Resolve the best concrete tile value (1..7) for a Nebula Wildcard (✦) placed at `(row, col)`.
- * Prefers triggering a Star Supernova first, otherwise picks the highest-scoring 3+ alignment,
- * or falls back to MAX_NUMBER_TILE (6) if no immediate merge exists.
- */
-function resolveNebulaValue(board, row, col) {
-  const original = board[row][col];
-  if (findAdjacentStars(board, row, col).length > 0) {
-    return STAR_VALUE;
-  }
-
-  let bestValue = MAX_NUMBER_TILE;
-  let bestScore = -1;
-
-  for (let v = MAX_NUMBER_TILE; v >= 1; v--) {
-    board[row][col] = { id: original.id, value: v };
-    const aligned = findAlignedLineCells(board, row, col, v);
-    if (aligned.length >= MIN_ALIGN_COUNT) {
-      const score = Math.round(aligned.length * v * getConstellationMultiplier(aligned.length));
-      if (score > bestScore) {
-        bestScore = score;
-        bestValue = v;
-      }
-    }
-  }
-
-  board[row][col] = original;
-  return bestValue;
-}
-
-/**
  * Place the current cursor piece (single or double) at `(row, col)` with optional `orientation`,
  * resolving aligned 3+ merges (pivoting on the placed cell(s), including chain reactions),
- * Constellation bonuses (4+ tiles), Nebula Wildcards (✦), and Star + Star 3x3 Supernova blasts.
+ * Constellation bonuses (4+ tiles), and Star + Star 3x3 Supernova blasts.
  */
 export function placeTile(state, row, col, rng = Math.random, orientationOverride) {
   const hardMode = Boolean(state.hardMode);
@@ -459,8 +407,6 @@ export function placeTile(state, row, col, rng = Math.random, orientationOverrid
       constellations: [],
       starsCreated: 0,
       chainCount: 0,
-      nebulaEarned: false,
-      nebulaResolvedValue: null,
       hardModeDoubleBonus: false,
     };
   }
@@ -468,21 +414,11 @@ export function placeTile(state, row, col, rng = Math.random, orientationOverrid
   const nextBoard = cloneBoard(state.board);
   let nextTileId = state.nextTileId;
   const placedCells = [];
-  let nebulaResolvedValue = null;
 
   for (const tc of targetCells) {
     const id = nextTileId++;
     nextBoard[tc.row][tc.col] = { id, value: tc.value };
     placedCells.push({ row: tc.row, col: tc.col, value: tc.value, id });
-  }
-
-  for (const pc of placedCells) {
-    if (pc.value === NEBULA_VALUE) {
-      const resolved = resolveNebulaValue(nextBoard, pc.row, pc.col);
-      nextBoard[pc.row][pc.col] = { id: pc.id, value: resolved };
-      pc.value = resolved;
-      nebulaResolvedValue = resolved;
-    }
   }
 
   let mergePoints = 0;
@@ -671,12 +607,7 @@ export function placeTile(state, row, col, rng = Math.random, orientationOverrid
   const totalChains = wave;
 
   const nextCurrentPiece = state.nextPiece;
-  const nebulaEarned =
-    totalChains >= NEBULA_COMBO_THRESHOLD &&
-    nextCurrentPiece.values[0] !== NEBULA_VALUE;
-  const nextUpcomingPiece = nebulaEarned
-    ? createNebulaPiece()
-    : pickRandomPiece(rng, nextBoard, hardMode);
+  const nextUpcomingPiece = pickRandomPiece(rng, nextBoard, hardMode);
 
   // Hard Mode: double-piece placements cannot be rotated, so ALL points they score are doubled (x2).
   const isHardDouble = hardMode && state.currentPiece.kind === 'double';
@@ -689,11 +620,6 @@ export function placeTile(state, row, col, rng = Math.random, orientationOverrid
   }
   const pointsGained = mergePoints + explosionPoints;
   const hardModeDoubleBonus = isHardDouble && pointsGained > 0;
-
-  const nextBlackHoleCharges = Math.min(
-    MAX_BLACK_HOLE_CHARGES,
-    (state.blackHoleCharges ?? 0) + explosions.length,
-  );
   const heldPiece = state.heldPiece ?? null;
 
   const draftState = {
@@ -702,7 +628,6 @@ export function placeTile(state, row, col, rng = Math.random, orientationOverrid
     nextPiece: nextUpcomingPiece,
     heldPiece,
     holdUsedThisTurn: false,
-    blackHoleCharges: nextBlackHoleCharges,
     hardMode,
     score: state.score + pointsGained,
     moves: state.moves + 1,
@@ -725,8 +650,6 @@ export function placeTile(state, row, col, rng = Math.random, orientationOverrid
     constellations,
     starsCreated,
     chainCount: totalChains,
-    nebulaEarned,
-    nebulaResolvedValue,
     hardModeDoubleBonus,
   };
 }
@@ -763,52 +686,11 @@ export function swapHoldPiece(state, rng = Math.random) {
     nextPiece: nextUpcomingPiece,
     heldPiece: storedPiece,
     holdUsedThisTurn: true,
-    blackHoleCharges: state.blackHoleCharges ?? 0,
     gameOver: false,
   };
   nextState.gameOver = !hasAnyLegalAction(nextState);
 
   return { swapped: true, state: nextState };
-}
-
-/**
- * Black Hole: consume 1 charge (earned from Supernovas, max 2) to vaporize any single tile on the board.
- */
-export function applyBlackHole(state, row, col) {
-  const charges = state.blackHoleCharges ?? 0;
-  if (
-    state.gameOver ||
-    charges <= 0 ||
-    row < 0 ||
-    row >= GRID_SIZE ||
-    col < 0 ||
-    col >= GRID_SIZE
-  ) {
-    return { used: false, destroyedTile: null, state };
-  }
-  const target = state.board[row][col];
-  if (!target) {
-    return { used: false, destroyedTile: null, state };
-  }
-
-  const nextBoard = cloneBoard(state.board);
-  nextBoard[row][col] = null;
-
-  const nextState = {
-    ...state,
-    board: nextBoard,
-    blackHoleCharges: charges - 1,
-    heldPiece: state.heldPiece ?? null,
-    holdUsedThisTurn: Boolean(state.holdUsedThisTurn),
-    gameOver: false,
-  };
-  nextState.gameOver = !hasAnyLegalAction(nextState);
-
-  return {
-    used: true,
-    destroyedTile: { id: target.id, value: target.value, row, col },
-    state: nextState,
-  };
 }
 
 /**
@@ -878,7 +760,6 @@ export function previewPlacement(board, piece, row, col) {
       willExplode: false,
       explosionCells: [],
       pointsGained: 0,
-      nebulaResolvedValue: null,
     };
   }
 
@@ -901,6 +782,5 @@ export function previewPlacement(board, piece, row, col) {
     willExplode: res.explosions.length > 0,
     explosionCells: Array.from(expMap.values()),
     pointsGained: res.pointsGained,
-    nebulaResolvedValue: res.nebulaResolvedValue,
   };
 }
