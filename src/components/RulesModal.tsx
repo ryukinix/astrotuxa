@@ -77,8 +77,8 @@ export const RulesModal: React.FC<RulesModalProps> = ({
 
         <div className="rules-modes">
           <div>
-            <strong>🪐 Aventura:</strong> expedição em 10 entidades estelares (da Terra a Sagitário
-            A*) com objetivos próprios e dinâmicas extras (crateras, gravidade, detritos).
+            <strong>🪐 Aventura:</strong> expedição em 15 entidades estelares (da Terra até
+            Antares) com objetivos próprios e dinâmicas extras (crateras, gravidade, detritos).
           </div>
           <div>
             <strong>✦ Diário:</strong> mesma sequência para todos no dia, com{' '}

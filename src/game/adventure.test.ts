@@ -69,11 +69,13 @@ describe('Engine adventure modifiers (blockedCells, disableHold, gravity)', () =
 });
 
 describe('Adventure Mode catalog and objective evaluator', () => {
-  it('starts on Earth and contains 10 ordered stellar entities', () => {
-    expect(ADVENTURE_STAGES.length).toBe(10);
+  it('starts on Earth and contains 15 ordered stellar entities ending in Antares', () => {
+    expect(ADVENTURE_STAGES.length).toBe(15);
     expect(ADVENTURE_STAGES[0].id).toBe('earth');
     expect(ADVENTURE_STAGES[0].name).toBe('Terra');
     expect(ADVENTURE_STAGES[9].id).toBe('sagittarius-a');
+    expect(ADVENTURE_STAGES[14].id).toBe('antares');
+    expect(ADVENTURE_STAGES[14].name).toBe('Antares');
   });
 
   it('evaluates score objective and completes when reached', () => {

@@ -20,7 +20,7 @@ interface NodeCoord {
   y: number;
 }
 
-// Winding cosmic S-curve across a 320x520 SVG viewport
+// Winding cosmic S-curve across a 320x770 SVG viewport (15 celestial entities: Earth -> Antares)
 const MAP_NODES: NodeCoord[] = [
   { x: 64, y: 54 },   // 0: Terra
   { x: 164, y: 74 },  // 1: Lua
@@ -32,6 +32,11 @@ const MAP_NODES: NodeCoord[] = [
   { x: 256, y: 358 }, // 7: Via Láctea
   { x: 158, y: 416 }, // 8: Andrômeda
   { x: 74, y: 468 },  // 9: Sagitário A*
+  { x: 172, y: 516 }, // 10: Próxima Centauri
+  { x: 256, y: 572 }, // 11: Sirius
+  { x: 158, y: 626 }, // 12: Rigel
+  { x: 72, y: 676 },  // 13: Betelgeuse
+  { x: 178, y: 724 }, // 14: Antares
 ];
 
 function renderCelestialBody(stageId: string, unlocked: boolean) {
@@ -160,8 +165,7 @@ function renderCelestialBody(stageId: string, unlocked: boolean) {
           <circle r="4.5" fill="#ffffff" />
         </g>
       );
-    default:
-      // Sagittarius A* black hole
+    case 'sagittarius-a':
       return (
         <g opacity={dim}>
           <circle r="21" fill="url(#body-bh-glow)" />
@@ -175,6 +179,53 @@ function renderCelestialBody(stageId: string, unlocked: boolean) {
             opacity="0.92"
           />
           <circle r="11" fill="#02040a" stroke="#facc15" strokeWidth="1.5" />
+        </g>
+      );
+    case 'proxima-centauri':
+      return (
+        <g opacity={dim}>
+          <circle r="20" fill="url(#body-proxima-halo)" />
+          <circle r="15" fill="url(#body-proxima)" stroke="#fb923c" strokeWidth="1.2" />
+          <path d="M 12 -9 Q 20 -13 17 -3" fill="none" stroke="#fde047" strokeWidth="1.6" opacity="0.85" />
+        </g>
+      );
+    case 'sirius':
+      return (
+        <g opacity={dim}>
+          <circle r="21" fill="url(#body-sirius-halo)" />
+          <path d="M 0 -20 L 4 -4 L 20 0 L 4 4 L 0 20 L -4 4 L -20 0 L -4 -4 Z" fill="#e0f2fe" opacity="0.7" />
+          <circle r="12" fill="url(#body-sirius)" stroke="#bae6fd" strokeWidth="1.3" />
+          {/* Sirius B white dwarf companion */}
+          <circle cx="16" cy="-12" r="3.4" fill="#e0f2fe" stroke="#38bdf8" strokeWidth="1" />
+        </g>
+      );
+    case 'rigel':
+      return (
+        <g opacity={dim}>
+          <circle r="22" fill="url(#body-rigel-halo)" />
+          <circle r="16.5" fill="url(#body-rigel)" stroke="#60a5fa" strokeWidth="1.4" />
+          <path d="M 0 -22 L 2.5 -5 L 22 0 L 2.5 5 L 0 22 L -2.5 5 L -22 0 L -2.5 -5 Z" fill="#bfdbfe" opacity="0.55" />
+        </g>
+      );
+    case 'betelgeuse':
+      return (
+        <g opacity={dim}>
+          <circle r="22" fill="url(#body-betelgeuse-halo)" />
+          <circle r="18" fill="url(#body-betelgeuse)" stroke="#f97316" strokeWidth="1.4" />
+          <circle cx="-5" cy="-4" r="4" fill="#fef08a" opacity="0.45" />
+          <circle cx="6" cy="5" r="3.5" fill="#991b1b" opacity="0.5" />
+        </g>
+      );
+    default:
+      // Antares — crimson supergiant + Antares B blue companion
+      return (
+        <g opacity={dim}>
+          <circle r="24" fill="url(#body-antares-halo)" />
+          <circle r="18.5" fill="url(#body-antares)" stroke="#fca5a5" strokeWidth="1.5" />
+          <circle cx="-4" cy="-5" r="5" fill="#fef08a" opacity="0.55" />
+          <ellipse rx="25" ry="7" fill="none" stroke="#f87171" strokeWidth="1.4" strokeDasharray="5 4" transform="rotate(-20)" opacity="0.72" />
+          {/* Antares B blue companion */}
+          <circle cx="19" cy="-11" r="4" fill="#93c5fd" stroke="#ffffff" strokeWidth="1" />
         </g>
       );
   }
@@ -277,9 +328,9 @@ export const AdventureModal: React.FC<AdventureModalProps> = ({
         <div className="galactic-map-scroll">
           <svg
             className="galactic-map-svg"
-            viewBox="0 0 320 520"
+            viewBox="0 0 320 770"
             role="img"
-            aria-label="Mapa galáctico interativo da Terra até Sagitário A*"
+            aria-label="Mapa galáctico interativo da Terra até Antares"
           >
             <defs>
               <radialGradient id="body-earth" cx="35%" cy="30%" r="70%">
@@ -333,6 +384,53 @@ export const AdventureModal: React.FC<AdventureModalProps> = ({
                 <stop offset="45%" stopColor="#f59e0b" stopOpacity="0.75" />
                 <stop offset="78%" stopColor="#ea580c" stopOpacity="0.3" />
                 <stop offset="100%" stopColor="#000000" stopOpacity="0" />
+              </radialGradient>
+              <radialGradient id="body-proxima-halo" cx="50%" cy="50%" r="50%">
+                <stop offset="50%" stopColor="#ef4444" stopOpacity="0.6" />
+                <stop offset="100%" stopColor="#ef4444" stopOpacity="0" />
+              </radialGradient>
+              <radialGradient id="body-proxima" cx="35%" cy="30%" r="70%">
+                <stop offset="0%" stopColor="#fde047" />
+                <stop offset="45%" stopColor="#f97316" />
+                <stop offset="100%" stopColor="#991b1b" />
+              </radialGradient>
+              <radialGradient id="body-sirius-halo" cx="50%" cy="50%" r="50%">
+                <stop offset="35%" stopColor="#38bdf8" stopOpacity="0.68" />
+                <stop offset="100%" stopColor="#38bdf8" stopOpacity="0" />
+              </radialGradient>
+              <radialGradient id="body-sirius" cx="35%" cy="30%" r="70%">
+                <stop offset="0%" stopColor="#ffffff" />
+                <stop offset="55%" stopColor="#7dd3fc" />
+                <stop offset="100%" stopColor="#0284c7" />
+              </radialGradient>
+              <radialGradient id="body-rigel-halo" cx="50%" cy="50%" r="50%">
+                <stop offset="40%" stopColor="#3b82f6" stopOpacity="0.7" />
+                <stop offset="100%" stopColor="#1d4ed8" stopOpacity="0" />
+              </radialGradient>
+              <radialGradient id="body-rigel" cx="35%" cy="30%" r="70%">
+                <stop offset="0%" stopColor="#eff6ff" />
+                <stop offset="50%" stopColor="#60a5fa" />
+                <stop offset="100%" stopColor="#1e3a8a" />
+              </radialGradient>
+              <radialGradient id="body-betelgeuse-halo" cx="50%" cy="50%" r="50%">
+                <stop offset="45%" stopColor="#f97316" stopOpacity="0.7" />
+                <stop offset="100%" stopColor="#7c2d12" stopOpacity="0" />
+              </radialGradient>
+              <radialGradient id="body-betelgeuse" cx="35%" cy="30%" r="70%">
+                <stop offset="0%" stopColor="#fef08a" />
+                <stop offset="48%" stopColor="#ea580c" />
+                <stop offset="100%" stopColor="#7f1d1d" />
+              </radialGradient>
+              <radialGradient id="body-antares-halo" cx="50%" cy="50%" r="50%">
+                <stop offset="42%" stopColor="#ef4444" stopOpacity="0.82" />
+                <stop offset="76%" stopColor="#f59e0b" stopOpacity="0.32" />
+                <stop offset="100%" stopColor="#000000" stopOpacity="0" />
+              </radialGradient>
+              <radialGradient id="body-antares" cx="34%" cy="30%" r="72%">
+                <stop offset="0%" stopColor="#fff7ed" />
+                <stop offset="35%" stopColor="#fb923c" />
+                <stop offset="72%" stopColor="#dc2626" />
+                <stop offset="100%" stopColor="#7f1d1d" />
               </radialGradient>
 
               <marker
