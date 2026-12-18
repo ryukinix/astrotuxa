@@ -93,6 +93,7 @@ import { DailyLeaderboardModal } from './components/DailyLeaderboardModal';
 import { ProfileModal } from './components/ProfileModal';
 import { PuzzlesModal } from './components/PuzzlesModal';
 import { AdventureModal } from './components/AdventureModal';
+import { ConfirmModal } from './components/ConfirmModal';
 
 type ActiveMode =
   | 'solo'
@@ -190,6 +191,12 @@ export const App: React.FC = () => {
   );
   const [adventureStatus, setAdventureStatus] = useState<'playing' | 'won' | 'lost'>('playing');
   const [adventureStarsEarned, setAdventureStarsEarned] = useState<number>(0);
+  const [pendingConfirm, setPendingConfirm] = useState<{
+    title: string;
+    message: string;
+    confirmLabel: string;
+    onConfirm: () => void;
+  } | null>(null);
   const [cpuDifficulty, setCpuDifficulty] = useState<CpuDifficulty>('medium');
   const [cpuAutoSpeedMs, setCpuAutoSpeedMs] = useState<number>(500);
   const [cpuAutoPaused, setCpuAutoPaused] = useState<boolean>(false);
@@ -801,6 +808,10 @@ export const App: React.FC = () => {
   // Android hardware/gesture Back button closes modals before minimizing
   useEffect(() => {
     return registerAndroidBackHandler(() => {
+      if (pendingConfirm) {
+        setPendingConfirm(null);
+        return true;
+      }
       if (rulesOpen) {
         setRulesOpen(false);
         return true;
@@ -833,6 +844,7 @@ export const App: React.FC = () => {
     closeSocket,
     dailyModalOpen,
     mpModalOpen,
+    pendingConfirm,
     profileModalOpen,
     puzzlesModalOpen,
     rulesOpen,
@@ -1314,6 +1326,35 @@ export const App: React.FC = () => {
     }
   };
 
+  const hasActiveProgress =
+    activeMode !== 'autoplay' &&
+    !gameState.gameOver &&
+    !(activeMode === 'adventure' && adventureStatus !== 'playing') &&
+    !(activeMode === 'puzzle' && puzzleStatus !== 'playing') &&
+    (gameState.moves > 0 ||
+      ((activeMode === 'coop-online' || activeMode === 'comp-online') && !peerNotice));
+
+  const confirmIfInProgress = (
+    title: string,
+    message: string,
+    confirmLabel: string,
+    action: () => void,
+  ) => {
+    if (!hasActiveProgress) {
+      action();
+      return;
+    }
+    setPendingConfirm({
+      title,
+      message,
+      confirmLabel,
+      onConfirm: () => {
+        setPendingConfirm(null);
+        action();
+      },
+    });
+  };
+
   const toggleMute = () => {
     setMuted((prev) => {
       const next = !prev;
@@ -1685,7 +1726,15 @@ export const App: React.FC = () => {
           <button
             type="button"
             className={`mode-tab ${activeMode === 'solo' ? 'is-active' : ''}`}
-            onClick={startSolo}
+            onClick={() => {
+              if (activeMode === 'solo' && !hasActiveProgress) return;
+              confirmIfInProgress(
+                activeMode === 'solo' ? 'Reiniciar Solo?' : 'Trocar para Solo?',
+                'Você tem uma partida em andamento. O progresso atual será perdido.',
+                activeMode === 'solo' ? 'Reiniciar' : 'Ir para Solo',
+                startSolo,
+              );
+            }}
           >
             Solo
           </button>
@@ -1699,7 +1748,15 @@ export const App: React.FC = () => {
           <button
             type="button"
             className={`mode-tab ${activeMode === 'daily' ? 'is-active' : ''}`}
-            onClick={startDaily}
+            onClick={() => {
+              if (activeMode === 'daily' && !hasActiveProgress) return;
+              confirmIfInProgress(
+                activeMode === 'daily' ? 'Reiniciar Diário?' : 'Trocar para Diário?',
+                'Você tem uma partida em andamento. O progresso atual será perdido.',
+                activeMode === 'daily' ? 'Reiniciar' : 'Ir para Diário',
+                startDaily,
+              );
+            }}
           >
             Diário
           </button>
@@ -1997,20 +2054,53 @@ export const App: React.FC = () => {
               <button
                 type="button"
                 className={`hard-toggle-btn ${gameState.hardMode ? 'is-active' : ''}`}
-                onClick={toggleHardMode}
+                onClick={() =>
+                  confirmIfInProgress(
+                    hardMode ? 'Desativar Hard Mode?' : 'Ativar Hard Mode?',
+                    'Alternar o Hard Mode reinicia a partida em andamento. Deseja continuar?',
+                    hardMode ? 'Desativar' : 'Ativar Hard',
+                    toggleHardMode,
+                  )
+                }
                 aria-pressed={Boolean(gameState.hardMode)}
                 title="Hard Mode: trava a rotação e dobra pontos de peças duplas (×2)"
               >
                 {gameState.hardMode ? '🔥 Hard ON' : '🔥 Hard'}
               </button>
             )}
-            <button type="button" className="secondary-btn" onClick={handleRestart}>
+            <button
+              type="button"
+              className="secondary-btn"
+              onClick={() =>
+                confirmIfInProgress(
+                  activeMode === 'coop-online' || activeMode === 'comp-online'
+                    ? 'Solicitar revanche?'
+                    : 'Iniciar novo jogo?',
+                  'O progresso da partida atual será perdido. Deseja reiniciar agora?',
+                  activeMode === 'coop-online' || activeMode === 'comp-online'
+                    ? 'Revanche'
+                    : 'Novo Jogo',
+                  handleRestart,
+                )
+              }
+            >
               {activeMode === 'coop-online' || activeMode === 'comp-online'
                 ? 'Revanche'
                 : 'Novo Jogo'}
             </button>
             {(activeMode === 'coop-online' || activeMode === 'comp-online') && (
-              <button type="button" className="ghost-btn" onClick={startSolo}>
+              <button
+                type="button"
+                className="ghost-btn"
+                onClick={() =>
+                  confirmIfInProgress(
+                    'Sair da sala?',
+                    'Você vai encerrar a partida online atual e voltar para o modo Solo.',
+                    'Sair',
+                    startSolo,
+                  )
+                }
+              >
                 Sair
               </button>
             )}
@@ -2032,10 +2122,38 @@ export const App: React.FC = () => {
         onChangeName={handleNameChange}
         onChangeCompFormat={setCompFormat}
         onChangeRoomHardMode={setRoomHardMode}
-        onCreateRoom={handleCreateRoom}
-        onJoinRoom={handleJoinRoom}
-        onStartLocalCoop={handleStartLocalCoop}
-        onStartCpu={startCpuGame}
+        onCreateRoom={(mode, format, hard) =>
+          confirmIfInProgress(
+            'Criar sala online?',
+            'Você tem uma partida em andamento. Deseja sair dela para criar uma sala?',
+            'Criar sala',
+            () => handleCreateRoom(mode, format, hard),
+          )
+        }
+        onJoinRoom={(code) =>
+          confirmIfInProgress(
+            `Entrar na sala ${code}?`,
+            'Você tem uma partida em andamento. Deseja sair dela para entrar na sala?',
+            'Entrar',
+            () => handleJoinRoom(code),
+          )
+        }
+        onStartLocalCoop={() =>
+          confirmIfInProgress(
+            'Iniciar Colaborativo local?',
+            'Você tem uma partida em andamento. O progresso atual será perdido.',
+            'Iniciar',
+            handleStartLocalCoop,
+          )
+        }
+        onStartCpu={(config) =>
+          confirmIfInProgress(
+            config.mode === 'autoplay' ? 'Iniciar Auto-Play?' : 'Iniciar Duelo vs CPU?',
+            'Você tem uma partida em andamento. O progresso atual será perdido.',
+            'Iniciar',
+            () => startCpuGame(config),
+          )
+        }
         onCancelRoom={closeSocket}
         onClose={() => {
           setMpModalOpen(false);
@@ -2066,7 +2184,14 @@ export const App: React.FC = () => {
         open={puzzlesModalOpen}
         solvedIds={solvedPuzzleIds}
         activePuzzleId={activeMode === 'puzzle' ? activePuzzle?.id ?? null : null}
-        onSelectPuzzle={startPuzzle}
+        onSelectPuzzle={(puzzle) =>
+          confirmIfInProgress(
+            `Iniciar ${puzzle.title}?`,
+            'Você tem uma partida em andamento. O progresso atual será perdido.',
+            'Iniciar desafio',
+            () => startPuzzle(puzzle),
+          )
+        }
         onClose={() => setPuzzlesModalOpen(false)}
       />
 
@@ -2074,8 +2199,24 @@ export const App: React.FC = () => {
         open={adventureModalOpen}
         progress={adventureProgress}
         activeStageId={activeMode === 'adventure' ? activeStage?.id ?? null : null}
-        onSelectStage={startAdventureStage}
+        onSelectStage={(stage) =>
+          confirmIfInProgress(
+            `Iniciar em ${stage.name}?`,
+            'Você tem uma partida em andamento. O progresso atual será perdido.',
+            'Iniciar fase',
+            () => startAdventureStage(stage),
+          )
+        }
         onClose={() => setAdventureModalOpen(false)}
+      />
+
+      <ConfirmModal
+        open={Boolean(pendingConfirm)}
+        title={pendingConfirm?.title ?? ''}
+        message={pendingConfirm?.message ?? ''}
+        confirmLabel={pendingConfirm?.confirmLabel}
+        onConfirm={() => pendingConfirm?.onConfirm()}
+        onCancel={() => setPendingConfirm(null)}
       />
 
       <DailyLeaderboardModal
