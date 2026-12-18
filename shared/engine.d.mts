@@ -29,6 +29,11 @@ export interface CursorPiece {
   orientation: number; // 0: right, 1: down, 2: left, 3: up
 }
 
+export interface BlockedCoord {
+  row: number;
+  col: number;
+}
+
 export interface GameState {
   board: Board;
   currentPiece: CursorPiece;
@@ -36,6 +41,8 @@ export interface GameState {
   heldPiece?: CursorPiece | null;
   holdUsedThisTurn?: boolean;
   hardMode?: boolean;
+  disableHold?: boolean;
+  blockedCells?: BlockedCoord[];
   score: number;
   moves: number;
   supernovas: number;
@@ -100,10 +107,11 @@ export interface PlaceResult {
   hardModeDoubleBonus: boolean;
 }
 
+export function isBlockedCell(row: number, col: number, blockedCells?: BlockedCoord[]): boolean;
 export function createEmptyBoard(): Board;
 export function cloneBoard(board: Board): Board;
-export function getEmptyCells(board: Board): [number, number][];
-export function countAdjacentEmptyPairs(board: Board): number;
+export function getEmptyCells(board: Board, blockedCells?: BlockedCoord[]): [number, number][];
+export function countAdjacentEmptyPairs(board: Board, blockedCells?: BlockedCoord[]): number;
 export const MAX_SPAWN_TILE: number;
 export function getSpawnWeights(board?: Board | null): number[];
 export function pickRandomValue(rng?: () => number, board?: Board | null): number;
@@ -125,15 +133,17 @@ export function canPlaceAt(
   row: number,
   col: number,
   orientationOverride?: number,
+  blockedCells?: BlockedCoord[],
 ): boolean;
 export function canPlacePieceAnywhere(
   board: Board,
   piece: CursorPiece,
   hardMode?: boolean,
+  blockedCells?: BlockedCoord[],
 ): boolean;
 export function createInitialState(
   rng?: () => number,
-  options?: { hardMode?: boolean },
+  options?: { hardMode?: boolean; disableHold?: boolean; blockedCells?: BlockedCoord[] },
 ): GameState;
 export function hasAnyLegalAction(state: GameState): boolean;
 export function isGameOver(board: Board, piece?: CursorPiece): boolean;
@@ -152,6 +162,9 @@ export function injectDebrisTile(
   state: GameState,
   rng?: () => number,
 ): { injected: boolean; cell: PlacedCell | null; state: GameState };
+export function applyGravityDown(
+  state: GameState,
+): { movedCount: number; state: GameState };
 
 export interface PlacementPreview {
   valid: boolean;
@@ -168,6 +181,7 @@ export function previewPlacement(
   piece: CursorPiece,
   row: number,
   col: number,
+  blockedCells?: BlockedCoord[],
 ): PlacementPreview;
 
 export function placeTile(

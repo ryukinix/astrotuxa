@@ -54,13 +54,23 @@ export function cloneBoard(board) {
 }
 
 /**
- * List all empty [row, col] coordinates on the board.
+ * Return true if `(row, col)` is listed in `blockedCells` (impassable crater/obstacle).
  */
-export function getEmptyCells(board) {
+export function isBlockedCell(row, col, blockedCells = []) {
+  return (
+    Array.isArray(blockedCells) &&
+    blockedCells.some((c) => c.row === row && c.col === col)
+  );
+}
+
+/**
+ * List all empty, non-blocked [row, col] coordinates on the board.
+ */
+export function getEmptyCells(board, blockedCells = []) {
   const cells = [];
   for (let r = 0; r < GRID_SIZE; r++) {
     for (let c = 0; c < GRID_SIZE; c++) {
-      if (!board[r][c]) cells.push([r, c]);
+      if (!board[r][c] && !isBlockedCell(r, c, blockedCells)) cells.push([r, c]);
     }
   }
   return cells;
@@ -208,23 +218,37 @@ export function resolvePlacementCells(piece, row, col, orientationOverride) {
 /**
  * Return true if `piece` can be placed at `(row, col)` (with optional orientation) on `board`.
  */
-export function canPlaceAt(board, piece, row, col, orientationOverride) {
+export function canPlaceAt(board, piece, row, col, orientationOverride, blockedCells = []) {
   const cells = resolvePlacementCells(piece, row, col, orientationOverride);
   if (!cells) return false;
-  return cells.every((c) => board[c.row][c.col] === null);
+  return cells.every(
+    (c) => board[c.row][c.col] === null && !isBlockedCell(c.row, c.col, blockedCells),
+  );
 }
 
 /**
  * Count how many distinct adjacent empty pairs (horizontal + vertical) exist on `board`.
  * Used both for double-piece placement checks and the board Danger State indicator.
  */
-export function countAdjacentEmptyPairs(board) {
+export function countAdjacentEmptyPairs(board, blockedCells = []) {
   let pairs = 0;
   for (let r = 0; r < GRID_SIZE; r++) {
     for (let c = 0; c < GRID_SIZE; c++) {
-      if (board[r][c] !== null) continue;
-      if (c + 1 < GRID_SIZE && board[r][c + 1] === null) pairs += 1;
-      if (r + 1 < GRID_SIZE && board[r + 1][c] === null) pairs += 1;
+      if (board[r][c] !== null || isBlockedCell(r, c, blockedCells)) continue;
+      if (
+        c + 1 < GRID_SIZE &&
+        board[r][c + 1] === null &&
+        !isBlockedCell(r, c + 1, blockedCells)
+      ) {
+        pairs += 1;
+      }
+      if (
+        r + 1 < GRID_SIZE &&
+        board[r + 1][c] === null &&
+        !isBlockedCell(r + 1, c, blockedCells)
+      ) {
+        pairs += 1;
+      }
     }
   }
   return pairs;
@@ -235,22 +259,34 @@ export function countAdjacentEmptyPairs(board) {
  * When `hardMode` is true, double pieces cannot be rotated so only pairs matching
  * the piece's fixed axis (horizontal vs vertical) are valid.
  */
-export function canPlacePieceAnywhere(board, piece, hardMode = false) {
+export function canPlacePieceAnywhere(board, piece, hardMode = false, blockedCells = []) {
   if (piece.kind === 'single') {
-    return getEmptyCells(board).length > 0;
+    return getEmptyCells(board, blockedCells).length > 0;
   }
   if (!hardMode) {
-    return countAdjacentEmptyPairs(board) > 0;
+    return countAdjacentEmptyPairs(board, blockedCells) > 0;
   }
   const ori = ((piece.orientation % 4) + 4) % 4;
   const isVertical = ori === 1 || ori === 3;
   for (let r = 0; r < GRID_SIZE; r++) {
     for (let c = 0; c < GRID_SIZE; c++) {
-      if (board[r][c] !== null) continue;
+      if (board[r][c] !== null || isBlockedCell(r, c, blockedCells)) continue;
       if (isVertical) {
-        if (r + 1 < GRID_SIZE && board[r + 1][c] === null) return true;
+        if (
+          r + 1 < GRID_SIZE &&
+          board[r + 1][c] === null &&
+          !isBlockedCell(r + 1, c, blockedCells)
+        ) {
+          return true;
+        }
       } else {
-        if (c + 1 < GRID_SIZE && board[r][c + 1] === null) return true;
+        if (
+          c + 1 < GRID_SIZE &&
+          board[r][c + 1] === null &&
+          !isBlockedCell(r, c + 1, blockedCells)
+        ) {
+          return true;
+        }
       }
     }
   }
@@ -262,6 +298,10 @@ export function canPlacePieceAnywhere(board, piece, hardMode = false) {
  */
 export function createInitialState(rng = Math.random, options = {}) {
   const hardMode = Boolean(options?.hardMode);
+  const disableHold = Boolean(options?.disableHold);
+  const blockedCells = Array.isArray(options?.blockedCells)
+    ? options.blockedCells.map((c) => ({ row: c.row, col: c.col }))
+    : [];
   const board = createEmptyBoard();
   return {
     board,
@@ -270,6 +310,8 @@ export function createInitialState(rng = Math.random, options = {}) {
     heldPiece: null,
     holdUsedThisTurn: false,
     hardMode,
+    disableHold,
+    blockedCells,
     score: 0,
     moves: 0,
     supernovas: 0,
@@ -283,10 +325,11 @@ export function createInitialState(rng = Math.random, options = {}) {
  */
 export function hasAnyLegalAction(state) {
   const hardMode = Boolean(state.hardMode);
-  if (canPlacePieceAnywhere(state.board, state.currentPiece, hardMode)) return true;
-  if (!state.holdUsedThisTurn) {
+  const blocked = state.blockedCells ?? [];
+  if (canPlacePieceAnywhere(state.board, state.currentPiece, hardMode, blocked)) return true;
+  if (!state.disableHold && !state.holdUsedThisTurn) {
     const candidate = state.heldPiece ?? state.nextPiece;
-    if (candidate && canPlacePieceAnywhere(state.board, candidate, hardMode)) return true;
+    if (candidate && canPlacePieceAnywhere(state.board, candidate, hardMode, blocked)) return true;
   }
   return false;
 }
@@ -381,6 +424,7 @@ function findAdjacentStars(board, row, col) {
  */
 export function placeTile(state, row, col, rng = Math.random, orientationOverride) {
   const hardMode = Boolean(state.hardMode);
+  const blockedCells = state.blockedCells ?? [];
   const effectiveOrientation = hardMode ? state.currentPiece.orientation : orientationOverride;
   const targetCells = resolvePlacementCells(
     state.currentPiece,
@@ -392,7 +436,9 @@ export function placeTile(state, row, col, rng = Math.random, orientationOverrid
   if (
     state.gameOver ||
     !targetCells ||
-    targetCells.some((c) => state.board[c.row][c.col] !== null)
+    targetCells.some(
+      (c) => state.board[c.row][c.col] !== null || isBlockedCell(c.row, c.col, blockedCells),
+    )
   ) {
     return {
       state,
@@ -629,6 +675,8 @@ export function placeTile(state, row, col, rng = Math.random, orientationOverrid
     heldPiece,
     holdUsedThisTurn: false,
     hardMode,
+    disableHold: Boolean(state.disableHold),
+    blockedCells,
     score: state.score + pointsGained,
     moves: state.moves + 1,
     supernovas: state.supernovas + explosions.length,
@@ -659,7 +707,7 @@ export function placeTile(state, row, col, rng = Math.random, orientationOverrid
  * Usable once per turn without consuming the turn.
  */
 export function swapHoldPiece(state, rng = Math.random) {
-  if (state.gameOver || state.holdUsedThisTurn) {
+  if (state.gameOver || state.holdUsedThisTurn || state.disableHold) {
     return { swapped: false, state };
   }
 
@@ -711,7 +759,7 @@ export function createSeededRng(seed) {
  */
 export function injectDebrisTile(state, rng = Math.random) {
   if (state.gameOver) return { injected: false, cell: null, state };
-  const empty = getEmptyCells(state.board);
+  const empty = getEmptyCells(state.board, state.blockedCells ?? []);
   if (empty.length === 0) return { injected: false, cell: null, state };
 
   const [row, col] = empty[Math.floor(rng() * empty.length)];
@@ -735,15 +783,60 @@ export function injectDebrisTile(state, rng = Math.random) {
 }
 
 /**
+ * Adventure dynamic modifier: pull all free tiles downward until they hit the bottom,
+ * another tile, or a blocked crater cell. Preserves tile IDs.
+ */
+export function applyGravityDown(state) {
+  const blocked = state.blockedCells ?? [];
+  const nextBoard = cloneBoard(state.board);
+  let movedCount = 0;
+
+  for (let col = 0; col < GRID_SIZE; col++) {
+    for (let row = GRID_SIZE - 2; row >= 0; row--) {
+      const tile = nextBoard[row][col];
+      if (!tile || isBlockedCell(row, col, blocked)) continue;
+
+      let targetRow = row;
+      while (
+        targetRow + 1 < GRID_SIZE &&
+        nextBoard[targetRow + 1][col] === null &&
+        !isBlockedCell(targetRow + 1, col, blocked)
+      ) {
+        targetRow++;
+      }
+
+      if (targetRow !== row) {
+        nextBoard[targetRow][col] = tile;
+        nextBoard[row][col] = null;
+        movedCount++;
+      }
+    }
+  }
+
+  const nextState = {
+    ...state,
+    board: nextBoard,
+    gameOver: false,
+  };
+  nextState.gameOver = !hasAnyLegalAction(nextState);
+
+  return {
+    movedCount,
+    state: nextState,
+  };
+}
+
+/**
  * Dry-run placement preview: simulates placing `piece` at `(row, col)` on `board`
  * to identify all tiles that will merge (including chains), whether a Star (★) will
  * be forged, and the exact 3x3 cells affected if a Supernova will detonate.
  */
-export function previewPlacement(board, piece, row, col) {
+export function previewPlacement(board, piece, row, col, blockedCells = []) {
   const dummyState = {
     board,
     currentPiece: piece,
     nextPiece: piece,
+    blockedCells,
     score: 0,
     moves: 0,
     supernovas: 0,

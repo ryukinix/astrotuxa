@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   GRID_SIZE,
+  applyGravityDown,
   createInitialState,
   createSeededRng,
   injectDebrisTile,
@@ -23,6 +24,7 @@ import {
   type ServerMessage,
 } from './game/multiplayer';
 import {
+  loadAdventureProgress,
   loadBestScore,
   loadHardBestScore,
   loadMuted,
@@ -32,11 +34,13 @@ import {
   loadSolvedPuzzleIds,
   markOnboarded,
   markPuzzleSolved,
+  saveAdventureStageResult,
   saveBestScore,
   saveHardBestScore,
   saveMuted,
   savePlayerName,
   updateProfileStats,
+  type AdventureProgressMap,
   type ProfileStats,
 } from './game/storage';
 import {
@@ -68,6 +72,17 @@ import {
   chooseCpuAction,
   type CpuDifficulty,
 } from './game/cpu';
+import {
+  ADVENTURE_STAGES,
+  computeStageStars,
+  createAdventureInitialState,
+  createInitialAdventureMetrics,
+  evaluateStageObjective,
+  getStageModifierTags,
+  updateAdventureMetrics,
+  type AdventureMetrics,
+  type AdventureStage,
+} from './game/adventure';
 import { getStarSystemForSupernovas } from './game/starSystems';
 import { registerAndroidBackHandler, shareOrCopy, triggerHaptic } from './game/native';
 import { BoardView, type CursorPos } from './components/BoardView';
@@ -77,9 +92,11 @@ import { RulesModal } from './components/RulesModal';
 import { DailyLeaderboardModal } from './components/DailyLeaderboardModal';
 import { ProfileModal } from './components/ProfileModal';
 import { PuzzlesModal } from './components/PuzzlesModal';
+import { AdventureModal } from './components/AdventureModal';
 
 type ActiveMode =
   | 'solo'
+  | 'adventure'
   | 'daily'
   | 'puzzle'
   | 'vs-cpu'
@@ -163,6 +180,16 @@ export const App: React.FC = () => {
   const [dailyModalOpen, setDailyModalOpen] = useState(false);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [puzzlesModalOpen, setPuzzlesModalOpen] = useState(false);
+  const [adventureModalOpen, setAdventureModalOpen] = useState(false);
+  const [adventureProgress, setAdventureProgress] = useState<AdventureProgressMap>(() =>
+    loadAdventureProgress(),
+  );
+  const [activeStage, setActiveStage] = useState<AdventureStage | null>(null);
+  const [adventureMetrics, setAdventureMetrics] = useState<AdventureMetrics>(() =>
+    createInitialAdventureMetrics(),
+  );
+  const [adventureStatus, setAdventureStatus] = useState<'playing' | 'won' | 'lost'>('playing');
+  const [adventureStarsEarned, setAdventureStarsEarned] = useState<number>(0);
   const [cpuDifficulty, setCpuDifficulty] = useState<CpuDifficulty>('medium');
   const [cpuAutoSpeedMs, setCpuAutoSpeedMs] = useState<number>(500);
   const [cpuAutoPaused, setCpuAutoPaused] = useState<boolean>(false);
@@ -586,7 +613,61 @@ export const App: React.FC = () => {
       const newSectorName = nextSector.id !== prevSector.id ? nextSector.name : null;
 
       let finalState = result.state;
-      if (activeMode === 'puzzle' && activePuzzle) {
+      let adventureDynamicBanner: string | null = null;
+
+      if (activeMode === 'adventure' && activeStage) {
+        const nextMetrics = updateAdventureMetrics(adventureMetrics, {
+          constellations: result.constellations,
+          starsCreated: result.starsCreated,
+          mergedCells: result.mergedCells,
+        });
+        setAdventureMetrics(nextMetrics);
+
+        const evalRes = evaluateStageObjective(activeStage.objective, finalState, nextMetrics);
+        if (evalRes.completed) {
+          const stars = computeStageStars(activeStage, {
+            moves: finalState.moves,
+            score: finalState.score,
+          });
+          setAdventureStarsEarned(stars);
+          setAdventureStatus('won');
+          setAdventureProgress(saveAdventureStageResult(activeStage.id, stars, finalState.score));
+          playSectorAdvanceSound(mutedRef.current);
+          triggerHaptic('supernova');
+        } else {
+          if (
+            activeStage.modifiers.gravityInterval &&
+            finalState.moves > 0 &&
+            finalState.moves % activeStage.modifiers.gravityInterval === 0
+          ) {
+            const grav = applyGravityDown(finalState);
+            finalState = grav.state;
+            if (grav.movedCount > 0) {
+              adventureDynamicBanner = '⬇️ Pulso Gravitacional!';
+            }
+          }
+          if (
+            !finalState.gameOver &&
+            activeStage.modifiers.debrisInterval &&
+            finalState.moves > 0 &&
+            finalState.moves % activeStage.modifiers.debrisInterval === 0
+          ) {
+            const deb = injectDebrisTile(finalState, rngRef.current);
+            finalState = deb.state;
+            if (deb.injected) {
+              adventureDynamicBanner = adventureDynamicBanner
+                ? '⬇️ Gravidade + ☄️ Detrito!'
+                : '☄️ Tempestade de Poeira!';
+            }
+          }
+          if (
+            finalState.gameOver ||
+            (activeStage.maxMoves !== null && finalState.moves >= activeStage.maxMoves)
+          ) {
+            setAdventureStatus('lost');
+          }
+        }
+      } else if (activeMode === 'puzzle' && activePuzzle) {
         const won = activePuzzle.checkWin(result.state, result);
         if (won) {
           setPuzzleStatus('won');
@@ -641,6 +722,14 @@ export const App: React.FC = () => {
         newSectorName,
         result.hardModeDoubleBonus,
       );
+
+      if (adventureDynamicBanner && result.explosions.length === 0) {
+        setFx((prev) => ({
+          ...prev,
+          lastBanner: adventureDynamicBanner,
+        }));
+        triggerHaptic('danger');
+      }
 
       if (activeMode === 'vs-cpu' && result.explosions.length > 0) {
         setCpuOpponentState((prevCpu) => {
@@ -724,6 +813,10 @@ export const App: React.FC = () => {
         setPuzzlesModalOpen(false);
         return true;
       }
+      if (adventureModalOpen) {
+        setAdventureModalOpen(false);
+        return true;
+      }
       if (dailyModalOpen) {
         setDailyModalOpen(false);
         return true;
@@ -736,6 +829,7 @@ export const App: React.FC = () => {
       return false;
     });
   }, [
+    adventureModalOpen,
     closeSocket,
     dailyModalOpen,
     mpModalOpen,
@@ -1091,6 +1185,25 @@ export const App: React.FC = () => {
     }
   };
 
+  const startAdventureStage = (stage: AdventureStage) => {
+    closeSocket();
+    const seeded = createSeededRng(stage.seed + Math.floor(Math.random() * 1000));
+    rngRef.current = seeded;
+    setCompEndsAt(null);
+    setCompSecondsLeft(null);
+    setShareCopied(false);
+    setAdventureModalOpen(false);
+    setActiveStage(stage);
+    setAdventureMetrics(createInitialAdventureMetrics());
+    setAdventureStatus('playing');
+    setAdventureStarsEarned(0);
+    setActiveMode('adventure');
+    setGameState(createAdventureInitialState(stage));
+    setBeatRecordThisRun(false);
+    setCursorPos(null);
+    setFx(EMPTY_FX);
+  };
+
   const startPuzzle = (puzzle: CuratedPuzzle) => {
     closeSocket();
     rngRef.current = Math.random;
@@ -1165,6 +1278,11 @@ export const App: React.FC = () => {
       return;
     }
 
+    if (activeMode === 'adventure' && activeStage) {
+      startAdventureStage(activeStage);
+      return;
+    }
+
     if (activeMode === 'puzzle' && activePuzzle) {
       startPuzzle(activePuzzle);
       return;
@@ -1212,6 +1330,7 @@ export const App: React.FC = () => {
   const boardDisabled =
     gameState.gameOver ||
     activeMode === 'autoplay' ||
+    (activeMode === 'adventure' && adventureStatus !== 'playing') ||
     (activeMode === 'puzzle' && puzzleStatus !== 'playing') ||
     (activeMode === 'coop-online' && (!isMyCoopTurn || Boolean(peerNotice)));
 
@@ -1232,7 +1351,14 @@ export const App: React.FC = () => {
         const gridEl = boardGridRef.current;
         if (!gridEl) return null;
         const targetY = isTouch ? clientY - 52 : clientY;
-        return resolvePointerTarget(gridEl.getBoundingClientRect(), clientX, targetY, piece, board);
+        return resolvePointerTarget(
+          gridEl.getBoundingClientRect(),
+          clientX,
+          targetY,
+          piece,
+          board,
+          gameState.blockedCells ?? [],
+        );
       };
 
       const onMove = (ev: PointerEvent) => {
@@ -1309,6 +1435,12 @@ export const App: React.FC = () => {
 
   const isDouble = gameState.currentPiece.kind === 'double';
   const starSystem = getStarSystemForSupernovas(gameState.supernovas);
+  const activeSectorId =
+    activeMode === 'adventure' && activeStage ? activeStage.sectorId : starSystem.id;
+  const adventureEval =
+    activeMode === 'adventure' && activeStage
+      ? evaluateStageObjective(activeStage.objective, gameState, adventureMetrics)
+      : null;
   const isMultiplayerTabActive =
     activeMode === 'coop-local' ||
     activeMode === 'coop-online' ||
@@ -1317,7 +1449,62 @@ export const App: React.FC = () => {
     activeMode === 'autoplay';
 
   let overlayNode: React.ReactNode = null;
-  if (activeMode === 'puzzle' && activePuzzle && puzzleStatus !== 'playing') {
+  if (activeMode === 'adventure' && activeStage && adventureStatus !== 'playing') {
+    const nextStage = ADVENTURE_STAGES[activeStage.index + 1] ?? null;
+    overlayNode = (
+      <div className="board-overlay">
+        <div className="overlay-card">
+          <h3>
+            {adventureStatus === 'won'
+              ? `${activeStage.icon} ${activeStage.name} Concluída!`
+              : `${activeStage.icon} Missão Interrompida`}
+          </h3>
+          {adventureStatus === 'won' && (
+            <div className="overlay-adventure-stars" aria-label={`${adventureStarsEarned} de 3 estrelas`}>
+              {[1, 2, 3].map((n) => (
+                <span key={n} className={`adv-star ${adventureStarsEarned >= n ? 'is-earned' : ''}`}>
+                  ★
+                </span>
+              ))}
+            </div>
+          )}
+          <p className="overlay-sub">
+            {adventureStatus === 'won'
+              ? `${gameState.score.toLocaleString('pt-BR')} pts em ${gameState.moves} jogadas.`
+              : activeStage.maxMoves !== null && gameState.moves >= activeStage.maxMoves
+                ? `Limite de ${activeStage.maxMoves} jogadas atingido.`
+                : 'Sem jogadas possíveis no tabuleiro.'}
+          </p>
+          <div className="overlay-actions">
+            {adventureStatus === 'won' && nextStage ? (
+              <button
+                type="button"
+                className="primary-btn"
+                onClick={() => startAdventureStage(nextStage)}
+              >
+                {nextStage.icon} {nextStage.name} →
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="primary-btn"
+                onClick={() => startAdventureStage(activeStage)}
+              >
+                Tentar novamente
+              </button>
+            )}
+            <button
+              type="button"
+              className="secondary-btn"
+              onClick={() => setAdventureModalOpen(true)}
+            >
+              🗺️ Mapa Estelar
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  } else if (activeMode === 'puzzle' && activePuzzle && puzzleStatus !== 'playing') {
     const currentIdx = CURATED_PUZZLES.findIndex((p) => p.id === activePuzzle.id);
     const nextPuzzle =
       currentIdx >= 0 && currentIdx + 1 < CURATED_PUZZLES.length
@@ -1440,7 +1627,7 @@ export const App: React.FC = () => {
   }
 
   return (
-    <div className="app-shell" data-sector={starSystem.id}>
+    <div className="app-shell" data-sector={activeSectorId}>
       <div className="starfield" aria-hidden="true" />
 
       <main className="game-column">
@@ -1504,6 +1691,13 @@ export const App: React.FC = () => {
           </button>
           <button
             type="button"
+            className={`mode-tab ${activeMode === 'adventure' ? 'is-active' : ''}`}
+            onClick={() => setAdventureModalOpen(true)}
+          >
+            Aventura
+          </button>
+          <button
+            type="button"
             className={`mode-tab ${activeMode === 'daily' ? 'is-active' : ''}`}
             onClick={startDaily}
           >
@@ -1514,9 +1708,51 @@ export const App: React.FC = () => {
             className={`mode-tab ${isMultiplayerTabActive ? 'is-active' : ''}`}
             onClick={() => openMultiplayerModal(mpModalMode)}
           >
-            Multiplayer
+            Multi
           </button>
         </nav>
+
+        {activeMode === 'adventure' && activeStage && adventureEval && (
+          <section className="status-strip adventure-strip" aria-live="polite">
+            <div className="adventure-strip-main">
+              <div className="adventure-strip-top">
+                <strong>
+                  {activeStage.icon} {activeStage.name}
+                </strong>
+                <span className="adventure-strip-progress-text">{adventureEval.label}</span>
+              </div>
+              <div className="adventure-progress-track" aria-hidden="true">
+                <div
+                  className="adventure-progress-fill"
+                  style={{ width: `${Math.round(adventureEval.progressRatio * 100)}%` }}
+                />
+              </div>
+              {getStageModifierTags(activeStage).length > 0 && (
+                <div className="adventure-strip-tags">
+                  {getStageModifierTags(activeStage).map((tag) => (
+                    <span key={tag} className="adventure-mod-tag">
+                      {tag}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div className="adventure-strip-actions">
+              {activeStage.maxMoves !== null && (
+                <span className="adventure-moves-left">
+                  {Math.max(0, activeStage.maxMoves - gameState.moves)} jog.
+                </span>
+              )}
+              <button
+                type="button"
+                className="daily-rank-btn"
+                onClick={() => setAdventureModalOpen(true)}
+              >
+                🗺️ Mapa
+              </button>
+            </div>
+          </section>
+        )}
 
         {activeMode === 'puzzle' && activePuzzle && (
           <section className="status-strip puzzle-strip" aria-live="polite">
@@ -1663,6 +1899,7 @@ export const App: React.FC = () => {
 
           <BoardView
             board={gameState.board}
+            blockedCells={gameState.blockedCells}
             boardGridRef={boardGridRef}
             currentPiece={gameState.currentPiece}
             cursorPos={cursorPos}
@@ -1684,15 +1921,25 @@ export const App: React.FC = () => {
         <section className="cursor-dock cursor-dock-bottom" aria-label="Peça no cursor">
           <button
             type="button"
-            className={`tactical-slot orbit-btn ${gameState.holdUsedThisTurn ? 'is-used' : ''}`}
+            className={`tactical-slot orbit-btn ${
+              gameState.holdUsedThisTurn || gameState.disableHold ? 'is-used' : ''
+            }`}
             onClick={handleHold}
-            disabled={boardDisabled || Boolean(gameState.holdUsedThisTurn)}
-            title="Órbita: guardar ou trocar a peça atual (1× por jogada, tecla H)"
+            disabled={
+              boardDisabled || Boolean(gameState.holdUsedThisTurn) || Boolean(gameState.disableHold)
+            }
+            title={
+              gameState.disableHold
+                ? 'Órbita bloqueada nesta fase'
+                : 'Órbita: guardar ou trocar a peça atual (1× por jogada, tecla H)'
+            }
             aria-label="Órbita: guardar ou trocar peça"
           >
-            <span className="cursor-tag">ÓRBITA</span>
+            <span className="cursor-tag">{gameState.disableHold ? 'TRAVADA' : 'ÓRBITA'}</span>
             <div className="cursor-next-stage">
-              {gameState.heldPiece ? (
+              {gameState.disableHold ? (
+                <span className="orbit-empty" aria-hidden="true">🔒</span>
+              ) : gameState.heldPiece ? (
                 <CursorPiecePreview piece={gameState.heldPiece} compact />
               ) : (
                 <span className="orbit-empty" aria-hidden="true">◎</span>
@@ -1821,6 +2068,14 @@ export const App: React.FC = () => {
         activePuzzleId={activeMode === 'puzzle' ? activePuzzle?.id ?? null : null}
         onSelectPuzzle={startPuzzle}
         onClose={() => setPuzzlesModalOpen(false)}
+      />
+
+      <AdventureModal
+        open={adventureModalOpen}
+        progress={adventureProgress}
+        activeStageId={activeMode === 'adventure' ? activeStage?.id ?? null : null}
+        onSelectStage={startAdventureStage}
+        onClose={() => setAdventureModalOpen(false)}
       />
 
       <DailyLeaderboardModal

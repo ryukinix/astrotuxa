@@ -5,6 +5,15 @@ const MUTED_KEY = 'astrotuxa_muted_v1';
 const ONBOARDED_KEY = 'astrotuxa_onboarded_v1';
 const PROFILE_STATS_KEY = 'astrotuxa_profile_stats_v1';
 const PUZZLES_SOLVED_KEY = 'astrotuxa_puzzles_solved_v1';
+const ADVENTURE_PROGRESS_KEY = 'astrotuxa_adventure_progress_v1';
+
+export interface StageProgress {
+  completed: boolean;
+  stars: number; // 1..3
+  bestScore: number;
+}
+
+export type AdventureProgressMap = Record<string, StageProgress>;
 
 export interface ProfileStats {
   gamesPlayed: number;
@@ -151,6 +160,40 @@ export function markPuzzleSolved(id: string): string[] {
   const next = [...current, id];
   try {
     window.localStorage.setItem(PUZZLES_SOLVED_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage errors
+  }
+  return next;
+}
+
+export function loadAdventureProgress(): AdventureProgressMap {
+  try {
+    const raw = window.localStorage.getItem(ADVENTURE_PROGRESS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as AdventureProgressMap) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveAdventureStageResult(
+  stageId: string,
+  stars: number,
+  score: number,
+): AdventureProgressMap {
+  const current = loadAdventureProgress();
+  const prev = current[stageId];
+  const next: AdventureProgressMap = {
+    ...current,
+    [stageId]: {
+      completed: true,
+      stars: Math.max(prev?.stars ?? 0, Math.min(3, Math.max(1, Math.floor(stars)))),
+      bestScore: Math.max(prev?.bestScore ?? 0, Math.floor(score)),
+    },
+  };
+  try {
+    window.localStorage.setItem(ADVENTURE_PROGRESS_KEY, JSON.stringify(next));
   } catch {
     // Ignore storage errors
   }

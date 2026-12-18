@@ -4,6 +4,7 @@ import {
   countAdjacentEmptyPairs,
   previewPlacement,
   resolvePlacementCells,
+  type BlockedCoord,
   type Board,
   type CellCoord,
   type ConstellationEvent,
@@ -22,6 +23,7 @@ export interface CursorPos {
 
 interface BoardViewProps {
   board: Board;
+  blockedCells?: BlockedCoord[];
   boardGridRef?: React.RefObject<HTMLDivElement | null>;
   currentPiece: CursorPiece;
   cursorPos: CursorPos | null;
@@ -42,6 +44,7 @@ interface BoardViewProps {
 
 export const BoardView: React.FC<BoardViewProps> = ({
   board,
+  blockedCells = [],
   boardGridRef,
   currentPiece,
   cursorPos,
@@ -81,14 +84,21 @@ export const BoardView: React.FC<BoardViewProps> = ({
     }
   }
 
+  const blockedSet = useMemo(
+    () => new Set(blockedCells.map((c) => `${c.row},${c.col}`)),
+    [blockedCells],
+  );
+
   // Resolve 1 or 2 preview cells for the current single/double cursor piece.
   const previewCells = useMemo(() => {
     if (disabled || blackHoleMode || !cursorPos) return null;
     const resolved = resolvePlacementCells(currentPiece, cursorPos.row, cursorPos.col);
     if (!resolved) return null;
-    const allEmpty = resolved.every((c) => board[c.row][c.col] === null);
+    const allEmpty = resolved.every(
+      (c) => board[c.row][c.col] === null && !blockedSet.has(`${c.row},${c.col}`),
+    );
     return { cells: resolved, valid: allEmpty };
-  }, [board, currentPiece, cursorPos, disabled, blackHoleMode]);
+  }, [board, blockedSet, currentPiece, cursorPos, disabled, blackHoleMode]);
 
   const previewKeySet = new Set(
     previewCells?.valid ? previewCells.cells.map((c) => `${c.row},${c.col}`) : [],
@@ -97,8 +107,8 @@ export const BoardView: React.FC<BoardViewProps> = ({
   // Full dry-run preview: detects multi-wave merges, L/T alignments, Star creation, and 3x3 Supernovas.
   const placementPreview = useMemo(() => {
     if (!previewCells || !previewCells.valid || !cursorPos) return null;
-    return previewPlacement(board, currentPiece, cursorPos.row, cursorPos.col);
-  }, [board, currentPiece, cursorPos, previewCells]);
+    return previewPlacement(board, currentPiece, cursorPos.row, cursorPos.col, blockedCells);
+  }, [board, blockedCells, currentPiece, cursorPos, previewCells]);
 
   const alignHintSet = useMemo(() => {
     const set = new Set<string>();
@@ -126,7 +136,10 @@ export const BoardView: React.FC<BoardViewProps> = ({
   const willExplodePreview = Boolean(placementPreview && placementPreview.willExplode);
 
   // Danger State: warn when 3 or fewer adjacent empty pairs remain for double pieces.
-  const adjacentEmptyPairs = useMemo(() => countAdjacentEmptyPairs(board), [board]);
+  const adjacentEmptyPairs = useMemo(
+    () => countAdjacentEmptyPairs(board, blockedCells),
+    [board, blockedCells],
+  );
   const isDanger = !overlay && adjacentEmptyPairs <= 3;
 
   // Collect active tiles with coordinates for GPU-accelerated positioning.
@@ -164,7 +177,14 @@ export const BoardView: React.FC<BoardViewProps> = ({
       );
       return { anchor: { row, col }, valid: board[row][col] !== null };
     }
-    return resolvePointerTarget(gridEl.getBoundingClientRect(), clientX, clientY, currentPiece, board);
+    return resolvePointerTarget(
+      gridEl.getBoundingClientRect(),
+      clientX,
+      clientY,
+      currentPiece,
+      board,
+      blockedCells,
+    );
   };
 
   const handleTouchStart = (e: React.TouchEvent) => {
@@ -258,7 +278,8 @@ export const BoardView: React.FC<BoardViewProps> = ({
             const r = Math.floor(idx / GRID_SIZE);
             const c = idx % GRID_SIZE;
             const key = `${r},${c}`;
-            const isEmpty = board[r][c] === null;
+            const isBlocked = blockedSet.has(key);
+            const isEmpty = board[r][c] === null && !isBlocked;
             const isCursor = previewKeySet.has(key);
             const isAlignHint = alignHintSet.has(key);
             const isSupernovaPreview = supernovaPreviewSet.has(key);
@@ -267,6 +288,7 @@ export const BoardView: React.FC<BoardViewProps> = ({
 
             const cellClasses = [
               'board-cell',
+              isBlocked ? 'is-blocked' : '',
               isEmpty && !disabled ? 'board-cell-empty' : '',
               isCursor ? 'board-cell-cursor' : '',
               isAlignHint ? 'board-cell-align-hint' : '',
@@ -282,8 +304,14 @@ export const BoardView: React.FC<BoardViewProps> = ({
                 data-row={r}
                 data-col={c}
                 role="gridcell"
-                aria-label={`Linha ${r + 1}, coluna ${c + 1}${isEmpty ? ' vazia' : ''}`}
+                aria-disabled={isBlocked ? 'true' : undefined}
+                aria-label={`Linha ${r + 1}, coluna ${c + 1}${isBlocked ? ' bloqueada' : isEmpty ? ' vazia' : ''}`}
               >
+                {isBlocked && (
+                  <span className="crater-glyph" aria-hidden="true">
+                    ◎
+                  </span>
+                )}
                 {isBlast && <div className="blast-cell" key={`blast-${moveSeq}-${key}`} />}
                 {burstPts !== undefined && (
                   <div className="supernova-popup" key={`pop-${moveSeq}-${key}`}>

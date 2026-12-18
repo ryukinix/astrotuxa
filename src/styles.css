@@ -179,8 +179,8 @@ input {
 /* Mode tabs */
 .mode-tabs {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 6px;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 5px;
   background: rgba(11, 17, 36, 0.85);
   border: 1px solid var(--panel-border);
   border-radius: 12px;
@@ -2388,6 +2388,251 @@ input {
 
 .rules-puzzles-btn {
   margin-top: 10px;
+}
+
+/* Blocked crater cells in Adventure Mode */
+.board-cell.is-blocked {
+  background: radial-gradient(circle at 38% 34%, rgba(51, 65, 98, 0.72), rgba(10, 15, 32, 0.94));
+  border-color: rgba(148, 163, 184, 0.28);
+  cursor: not-allowed;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.crater-glyph {
+  font-size: 1.05rem;
+  color: rgba(148, 163, 184, 0.42);
+  user-select: none;
+  pointer-events: none;
+}
+
+/* Adventure HUD strip */
+.adventure-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+}
+
+.adventure-strip-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.adventure-strip-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.78rem;
+}
+
+.adventure-strip-progress-text {
+  color: #7be8ff;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.adventure-progress-track {
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.2);
+  overflow: hidden;
+}
+
+.adventure-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #4de2ff, #ffd452);
+  transition: width 220ms ease;
+}
+
+.adventure-strip-tags,
+.adventure-stage-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.adventure-mod-tag {
+  font-size: 0.66rem;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(15, 25, 56, 0.85);
+  border: 1px solid rgba(125, 211, 252, 0.25);
+  color: #cbd5e1;
+}
+
+.adventure-strip-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.adventure-moves-left {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #fde68a;
+}
+
+/* Adventure Modal (Stellar Expedition Map) */
+.adventure-modal-card {
+  max-height: 86dvh;
+  display: flex;
+  flex-direction: column;
+}
+
+.adventure-summary-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  margin-bottom: 10px;
+  border-radius: 10px;
+  background: rgba(12, 20, 44, 0.8);
+  border: 1px solid var(--panel-border);
+  font-size: 0.84rem;
+}
+
+.adventure-stars-total {
+  color: #ffd452;
+}
+
+.adventure-stage-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.adventure-zone-header {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #7be8ff;
+  margin-top: 6px;
+  padding-left: 2px;
+}
+
+.adventure-stage-card {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--panel-border);
+  background: rgba(14, 22, 48, 0.86);
+  color: var(--text-main);
+  text-align: left;
+  cursor: pointer;
+  transition: transform 120ms ease, border-color 140ms ease, background 140ms ease;
+}
+
+.adventure-stage-card:hover:not(:disabled) {
+  border-color: rgba(125, 211, 252, 0.55);
+  background: rgba(24, 38, 78, 0.92);
+}
+
+.adventure-stage-card.is-active {
+  border-color: #4de2ff;
+  box-shadow: inset 0 0 0 1px rgba(77, 226, 255, 0.35);
+}
+
+.adventure-stage-card.is-completed {
+  border-color: rgba(255, 212, 82, 0.38);
+}
+
+.adventure-stage-card.is-locked {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
+.adventure-stage-left {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.adventure-stage-icon {
+  font-size: 1.45rem;
+  line-height: 1;
+  margin-top: 2px;
+  flex-shrink: 0;
+}
+
+.adventure-stage-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.adventure-stage-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.88rem;
+}
+
+.adventure-moves-cap {
+  font-size: 0.68rem;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(255, 212, 82, 0.14);
+  color: #fde68a;
+  font-weight: 600;
+}
+
+.adventure-stage-obj {
+  margin: 0;
+  font-size: 0.76rem;
+  color: var(--text-muted);
+}
+
+.adventure-stage-right {
+  flex-shrink: 0;
+}
+
+.adventure-stage-stars,
+.overlay-adventure-stars {
+  display: inline-flex;
+  gap: 2px;
+  font-size: 0.95rem;
+}
+
+.overlay-adventure-stars {
+  font-size: 1.6rem;
+  gap: 6px;
+  margin: 4px 0;
+}
+
+.adv-star {
+  color: rgba(148, 163, 184, 0.3);
+}
+
+.adv-star.is-earned {
+  color: #ffd452;
+  text-shadow: 0 0 10px rgba(255, 212, 82, 0.55);
+}
+
+.adventure-locked-label {
+  font-size: 0.7rem;
+  color: var(--text-muted);
 }
 
 .rules-github-link {

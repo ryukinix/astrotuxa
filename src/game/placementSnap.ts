@@ -2,6 +2,7 @@ import {
   GRID_SIZE,
   canPlaceAt,
   resolvePlacementCells,
+  type BlockedCoord,
   type Board,
   type CellCoord,
   type CursorPiece,
@@ -31,6 +32,7 @@ export function resolvePointerTarget(
   clientY: number,
   piece: CursorPiece,
   board: Board,
+  blockedCells: BlockedCoord[] = [],
 ): SnapResult | null {
   if (gridRect.width <= 0 || gridRect.height <= 0) return null;
 
@@ -50,7 +52,7 @@ export function resolvePointerTarget(
 
   const exactAnchor = computeCenterAnchor(rowFloat, colFloat, piece);
 
-  if (canPlaceAt(board, piece, exactAnchor.row, exactAnchor.col)) {
+  if (canPlaceAt(board, piece, exactAnchor.row, exactAnchor.col, undefined, blockedCells)) {
     const cells = resolvePlacementCells(piece, exactAnchor.row, exactAnchor.col)!;
     return { anchor: exactAnchor, cells, valid: true };
   }
@@ -75,7 +77,7 @@ export function resolvePointerTarget(
     const nr = exactAnchor.row + dr;
     const nc = exactAnchor.col + dc;
     if (nr < 0 || nr >= GRID_SIZE || nc < 0 || nc >= GRID_SIZE) continue;
-    if (!canPlaceAt(board, piece, nr, nc)) continue;
+    if (!canPlaceAt(board, piece, nr, nc, undefined, blockedCells)) continue;
 
     const cells = resolvePlacementCells(piece, nr, nc)!;
     const centerRow = cells.reduce((s, c) => s + c.row + 0.5, 0) / cells.length;
