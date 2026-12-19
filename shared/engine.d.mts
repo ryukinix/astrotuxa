@@ -2,9 +2,12 @@ export const GRID_SIZE: number;
 export const MAX_NUMBER_TILE: number;
 export const STAR_VALUE: number;
 export const SUPERNOVA_MULTIPLIER: number;
+export const HYPERNOVA_MULTIPLIER: number;
+export const ANOMALY_TTL: number;
 export const MIN_ALIGN_COUNT: number;
 
 export function getConstellationMultiplier(count: number): number;
+export function getStreakMultiplier(streak: number): number;
 
 export interface ConstellationEvent {
   pivot: { row: number; col: number };
@@ -34,6 +37,12 @@ export interface BlockedCoord {
   col: number;
 }
 
+export interface AnomalyCell {
+  row: number;
+  col: number;
+  ttl: number;
+}
+
 export interface GameState {
   board: Board;
   currentPiece: CursorPiece;
@@ -46,6 +55,8 @@ export interface GameState {
   score: number;
   moves: number;
   supernovas: number;
+  mergeStreak?: number;
+  anomalyCell?: AnomalyCell | null;
   gameOver: boolean;
   nextTileId: number;
 }
@@ -89,6 +100,7 @@ export interface SupernovaEvent {
   points: number;
   cells: CellCoord[];
   destroyedTiles?: DestroyedTile[];
+  isHypernova?: boolean;
 }
 
 export interface PlaceResult {
@@ -105,6 +117,10 @@ export interface PlaceResult {
   starsCreated: number;
   chainCount: number;
   hardModeDoubleBonus: boolean;
+  mergeStreak: number;
+  streakMultiplier: number;
+  anomalyTriggered: boolean;
+  hypernovasCount: number;
 }
 
 export function isBlockedCell(row: number, col: number, blockedCells?: BlockedCoord[]): boolean;
@@ -162,6 +178,10 @@ export function injectDebrisTile(
   state: GameState,
   rng?: () => number,
 ): { injected: boolean; cell: PlacedCell | null; state: GameState };
+export function clearOneDebrisTile(
+  state: GameState,
+  rng?: () => number,
+): { cleared: boolean; cell: PlacedCell | null; state: GameState };
 export function applyGravityDown(
   state: GameState,
 ): { movedCount: number; state: GameState };
@@ -172,6 +192,9 @@ export interface PlacementPreview {
   pivotCoords: CellCoord[];
   willFormStar: boolean;
   willExplode: boolean;
+  willHypernova: boolean;
+  bestConstellationMult: number;
+  willTriggerAnomaly: boolean;
   explosionCells: { row: number; col: number }[];
   pointsGained: number;
 }
@@ -182,6 +205,7 @@ export function previewPlacement(
   row: number,
   col: number,
   blockedCells?: BlockedCoord[],
+  anomalyCell?: AnomalyCell | null,
 ): PlacementPreview;
 
 export function placeTile(

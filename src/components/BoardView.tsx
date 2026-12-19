@@ -4,6 +4,7 @@ import {
   countAdjacentEmptyPairs,
   previewPlacement,
   resolvePlacementCells,
+  type AnomalyCell,
   type BlockedCoord,
   type Board,
   type CellCoord,
@@ -24,6 +25,7 @@ export interface CursorPos {
 interface BoardViewProps {
   board: Board;
   blockedCells?: BlockedCoord[];
+  anomalyCell?: AnomalyCell | null;
   boardGridRef?: React.RefObject<HTMLDivElement | null>;
   currentPiece: CursorPiece;
   cursorPos: CursorPos | null;
@@ -45,6 +47,7 @@ interface BoardViewProps {
 export const BoardView: React.FC<BoardViewProps> = ({
   board,
   blockedCells = [],
+  anomalyCell = null,
   boardGridRef,
   currentPiece,
   cursorPos,
@@ -104,11 +107,31 @@ export const BoardView: React.FC<BoardViewProps> = ({
     previewCells?.valid ? previewCells.cells.map((c) => `${c.row},${c.col}`) : [],
   );
 
-  // Full dry-run preview: detects multi-wave merges, L/T alignments, Star creation, and 3x3 Supernovas.
+  // Full dry-run preview: detects multi-wave merges, L/T alignments, Star creation, Anomaly x2, and Supernova/Hypernova blasts.
   const placementPreview = useMemo(() => {
     if (!previewCells || !previewCells.valid || !cursorPos) return null;
-    return previewPlacement(board, currentPiece, cursorPos.row, cursorPos.col, blockedCells);
-  }, [board, blockedCells, currentPiece, cursorPos, previewCells]);
+    return previewPlacement(
+      board,
+      currentPiece,
+      cursorPos.row,
+      cursorPos.col,
+      blockedCells,
+      anomalyCell,
+    );
+  }, [board, blockedCells, anomalyCell, currentPiece, cursorPos, previewCells]);
+
+  const previewTag = useMemo(() => {
+    if (!placementPreview || !placementPreview.valid) return null;
+    if (placementPreview.willHypernova) return { text: '☄️ ×10', kind: 'hyper' };
+    if (placementPreview.willExplode) return { text: '💥 3×3', kind: 'super' };
+    if (placementPreview.willTriggerAnomaly) return { text: '✨ ×2', kind: 'anomaly' };
+    if (placementPreview.bestConstellationMult >= 2) return { text: '✦ ×2', kind: 'const' };
+    if (placementPreview.bestConstellationMult >= 1.5) return { text: '✦ ×1.5', kind: 'const' };
+    if (placementPreview.willFormStar) return { text: '★', kind: 'star' };
+    return null;
+  }, [placementPreview]);
+
+  const hasHypernovaBlast = explosions.some((e) => e.isHypernova);
 
   const alignHintSet = useMemo(() => {
     const set = new Set<string>();
@@ -255,7 +278,13 @@ export const BoardView: React.FC<BoardViewProps> = ({
 
   return (
     <div
-      className={`board-shell ${explosions.length > 0 ? 'board-shake' : ''} ${
+      className={`board-shell ${
+        hasHypernovaBlast
+          ? 'board-shake-hyper'
+          : explosions.length > 0
+            ? 'board-shake'
+            : ''
+      } ${
         blackHoleMode ? 'board-blackhole-mode' : isDanger ? 'board-danger' : ''
       } ${disabled ? 'board-locked' : ''}`}
       onTouchStart={handleTouchStart}
@@ -279,6 +308,8 @@ export const BoardView: React.FC<BoardViewProps> = ({
             const c = idx % GRID_SIZE;
             const key = `${r},${c}`;
             const isBlocked = blockedSet.has(key);
+            const isAnomaly =
+              anomalyCell !== null && anomalyCell.row === r && anomalyCell.col === c;
             const isEmpty = board[r][c] === null && !isBlocked;
             const isCursor = previewKeySet.has(key);
             const isAlignHint = alignHintSet.has(key);
@@ -289,10 +320,15 @@ export const BoardView: React.FC<BoardViewProps> = ({
             const cellClasses = [
               'board-cell',
               isBlocked ? 'is-blocked' : '',
+              isAnomaly ? 'board-cell-anomaly' : '',
               isEmpty && !disabled ? 'board-cell-empty' : '',
               isCursor ? 'board-cell-cursor' : '',
               isAlignHint ? 'board-cell-align-hint' : '',
-              isSupernovaPreview ? 'board-cell-supernova-preview' : '',
+              isSupernovaPreview
+                ? placementPreview?.willHypernova
+                  ? 'board-cell-hypernova-preview'
+                  : 'board-cell-supernova-preview'
+                : '',
             ]
               .filter(Boolean)
               .join(' ');
@@ -305,14 +341,25 @@ export const BoardView: React.FC<BoardViewProps> = ({
                 data-col={c}
                 role="gridcell"
                 aria-disabled={isBlocked ? 'true' : undefined}
-                aria-label={`Linha ${r + 1}, coluna ${c + 1}${isBlocked ? ' bloqueada' : isEmpty ? ' vazia' : ''}`}
+                aria-label={`Linha ${r + 1}, coluna ${c + 1}${isBlocked ? ' bloqueada' : isAnomaly ? ' anomalia vezes 2' : isEmpty ? ' vazia' : ''}`}
               >
                 {isBlocked && (
                   <span className="crater-glyph" aria-hidden="true">
                     ◎
                   </span>
                 )}
-                {isBlast && <div className="blast-cell" key={`blast-${moveSeq}-${key}`} />}
+                {isAnomaly && !isBlocked && (
+                  <div className="anomaly-marker" aria-hidden="true">
+                    <span className="anomaly-mult">×2</span>
+                    <span className="anomaly-ttl">{anomalyCell.ttl}</span>
+                  </div>
+                )}
+                {isBlast && (
+                  <div
+                    className={`blast-cell ${hasHypernovaBlast ? 'blast-cell-hyper' : ''}`}
+                    key={`blast-${moveSeq}-${key}`}
+                  />
+                )}
                 {burstPts !== undefined && (
                   <div className="supernova-popup" key={`pop-${moveSeq}-${key}`}>
                     +{burstPts} ★
@@ -349,6 +396,11 @@ export const BoardView: React.FC<BoardViewProps> = ({
                 }
               >
                 <TileView value={pc.value} />
+                {i === 0 && previewTag && (
+                  <span className={`preview-impact-badge preview-impact-${previewTag.kind}`}>
+                    {previewTag.text}
+                  </span>
+                )}
               </div>
             ))}
 

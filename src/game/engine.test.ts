@@ -1,12 +1,16 @@
 import { describe, it, expect } from 'vitest';
 import {
+  ANOMALY_TTL,
   GRID_SIZE,
+  HYPERNOVA_MULTIPLIER,
   STAR_VALUE,
+  clearOneDebrisTile,
   countAdjacentEmptyPairs,
   createEmptyBoard,
   createInitialState,
   createSeededRng,
   getSpawnWeights,
+  getStreakMultiplier,
   injectDebrisTile,
   pickRandomValue,
   placeTile,
@@ -487,5 +491,96 @@ describe('AstroTuxa 6x6 single & double cursor placement engine', () => {
     // Swap to vertical piece -> fits!
     const stateFits: GameState = { ...stateStuck, currentPiece: dbl(2, 3, 1) };
     expect(placeTile(stateFits, 0, 0).placed).toBe(true);
+  });
+
+  it('triggers Hypernova cross-blast (row + col, x10) when 3+ Stars collide', () => {
+    const grid = Array.from({ length: 6 }, () => Array(6).fill(null));
+    // Two Stars adjacent to (2, 2), plus two 6s so placing 6 at (2, 2) forges a 3rd Star
+    grid[1][2] = STAR_VALUE;
+    grid[3][2] = STAR_VALUE;
+    grid[2][0] = 6;
+    grid[2][1] = 6;
+    // Far tiles along row 2 and col 2 that would NOT be hit by a 3x3 Supernova
+    grid[2][5] = 4;
+    grid[5][2] = 3;
+    // Diagonal tile outside cross (must survive Hypernova)
+    grid[0][0] = 2;
+
+    const state = makeState(grid, single(6), single(1));
+    const prev = previewPlacement(state.board, state.currentPiece, 2, 2);
+    expect(prev.willExplode).toBe(true);
+    expect(prev.willHypernova).toBe(true);
+
+    const res = placeTile(state, 2, 2, () => 0.5);
+    expect(res.hypernovasCount).toBe(1);
+    expect(res.explosions).toHaveLength(1);
+    expect(res.explosions[0].isHypernova).toBe(true);
+    // Row 2 and Col 2 cleared; (0, 0) survives
+    expect(res.state.board[2][5]).toBeNull();
+    expect(res.state.board[5][2]).toBeNull();
+    expect(res.state.board[0][0]?.value).toBe(2);
+    // Sum = 7 + 7 + 7 + 4 + 3 = 28 -> * 10 = 280 explosion points
+    expect(res.explosionPoints).toBe(28 * HYPERNOVA_MULTIPLIER);
+    // A Gravity Anomaly cell spawns after the blast
+    expect(res.state.anomalyCell).not.toBeNull();
+    expect(res.state.anomalyCell?.ttl).toBe(ANOMALY_TTL);
+  });
+
+  it('builds Fusion Momentum streak multiplier on consecutive merges and resets on quiet turn', () => {
+    expect(getStreakMultiplier(1)).toBe(1);
+    expect(getStreakMultiplier(2)).toBe(1);
+    expect(getStreakMultiplier(3)).toBe(1.25);
+    expect(getStreakMultiplier(5)).toBe(1.5);
+
+    const grid = Array.from({ length: 6 }, () => Array(6).fill(null));
+    grid[0][0] = 2;
+    grid[0][1] = 2;
+    const state: GameState = {
+      ...makeState(grid, single(2), single(1)),
+      mergeStreak: 2, // 3rd consecutive merge -> x1.25
+    };
+    const res = placeTile(state, 0, 2, () => 0.5);
+    expect(res.mergeStreak).toBe(3);
+    expect(res.streakMultiplier).toBe(1.25);
+    // Base merge = 3 * 2 = 6 -> * 1.25 = 8 (rounded)
+    expect(res.pointsGained).toBe(Math.round(6 * 1.25));
+
+    // Non-merge move resets streak to 0
+    const resQuiet = placeTile(res.state, 5, 5, () => 0.5);
+    expect(resQuiet.mergeStreak).toBe(0);
+    expect(resQuiet.streakMultiplier).toBe(1);
+  });
+
+  it('doubles points when a merge pivots on an active Gravity Anomaly cell and consumes it', () => {
+    const grid = Array.from({ length: 6 }, () => Array(6).fill(null));
+    grid[2][0] = 3;
+    grid[2][1] = 3;
+    const state: GameState = {
+      ...makeState(grid, single(3), single(1)),
+      anomalyCell: { row: 2, col: 2, ttl: 3 },
+    };
+    const prev = previewPlacement(state.board, state.currentPiece, 2, 2, [], state.anomalyCell);
+    expect(prev.willTriggerAnomaly).toBe(true);
+
+    const res = placeTile(state, 2, 2, () => 0.5);
+    expect(res.anomalyTriggered).toBe(true);
+    // Base merge = 3 * 3 = 9 -> doubled by Anomaly = 18
+    expect(res.pointsGained).toBe(18);
+    expect(res.state.anomalyCell).toBeNull();
+  });
+
+  it('clearOneDebrisTile removes a level-1 debris tile for competitive counter-attack', () => {
+    const grid = Array.from({ length: 6 }, () => Array(6).fill(null));
+    grid[4][4] = 1;
+    grid[0][0] = 3;
+    const state = makeState(grid);
+    const res = clearOneDebrisTile(state, () => 0.1);
+    expect(res.cleared).toBe(true);
+    expect(res.cell?.row).toBe(4);
+    expect(res.cell?.col).toBe(4);
+    expect(res.state.board[4][4]).toBeNull();
+    expect(res.state.board[0][0]?.value).toBe(3);
+    // Second call with no level-1 tiles left is a no-op
+    expect(clearOneDebrisTile(res.state).cleared).toBe(false);
   });
 });

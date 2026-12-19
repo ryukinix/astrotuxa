@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   GRID_SIZE,
   applyGravityDown,
+  clearOneDebrisTile,
   createInitialState,
   createSeededRng,
   injectDebrisTile,
@@ -44,7 +45,9 @@ import {
   type ProfileStats,
 } from './game/storage';
 import {
+  playAnomalySound,
   playConstellationSound,
+  playHypernovaSound,
   playMergeSound,
   playMoveSound,
   playSectorAdvanceSound,
@@ -175,6 +178,10 @@ export const App: React.FC = () => {
   );
   const [shareCopied, setShareCopied] = useState(false);
   const [beatRecordThisRun, setBeatRecordThisRun] = useState(false);
+  const [bestMove, setBestMove] = useState<{ points: number; move: number } | null>(null);
+  useEffect(() => {
+    if (gameState.moves === 0) setBestMove(null);
+  }, [gameState.moves]);
   const [fx, setFx] = useState<FxState>(EMPTY_FX);
   const [muted, setMuted] = useState<boolean>(() => loadMuted());
   const [rulesOpen, setRulesOpen] = useState(false);
@@ -289,37 +296,62 @@ export const App: React.FC = () => {
       constellations: ConstellationEvent[] = [],
       newSectorName: string | null = null,
       hardModeDoubleBonus = false,
+      streakMultiplier = 1,
+      anomalyTriggered = false,
     ) => {
       const hardTag = hardModeDoubleBonus ? ' • 🔥×2' : '';
+      const streakTag =
+        streakMultiplier >= 1.5
+          ? ' • ⚡×1.5'
+          : streakMultiplier > 1
+            ? ' • 🔥×1.25'
+            : '';
+      const anomalyTag = anomalyTriggered ? ' • ✨×2' : '';
+      const tags = `${hardTag}${anomalyTag}${streakTag}`;
+      const hasHypernova = explosions.some((e) => e.isHypernova);
       let banner: string | null = null;
       if (explosions.length > 0) {
         const totalExp = explosions.reduce((acc, e) => acc + e.points, 0);
-        banner = `SUPERNOVA 3×3! +${totalExp} pts${hardTag}`;
-        playSupernovaSound(mutedRef.current);
+        banner = hasHypernova
+          ? `☄️ HIPERNOVA ×10! +${totalExp} pts${tags}`
+          : `SUPERNOVA 3×3! +${totalExp} pts${tags}`;
+        if (hasHypernova) {
+          playHypernovaSound(mutedRef.current);
+        } else {
+          playSupernovaSound(mutedRef.current);
+        }
         if (newSectorName) {
           playSectorAdvanceSound(mutedRef.current);
         }
         triggerHaptic('supernova');
       } else if (starsCreated > 0) {
-        banner = `★ Estrela formada! +${pointsGained} pts${hardTag}`;
-        playMergeSound(7, mutedRef.current);
+        banner = `★ Estrela formada! +${pointsGained} pts${tags}`;
+        playMergeSound(7, mutedRef.current, Math.max(1, chainCount));
+        if (anomalyTriggered) playAnomalySound(mutedRef.current);
         triggerHaptic('constellation');
       } else if (constellations.length > 0) {
         const bestMult = Math.max(...constellations.map((c) => c.multiplier));
-        banner = `✦ Constelação ×${bestMult}! +${pointsGained} pts${hardTag}`;
+        banner = `✦ Constelação ×${bestMult}! +${pointsGained} pts${tags}`;
         playConstellationSound(mutedRef.current);
+        if (anomalyTriggered) playAnomalySound(mutedRef.current);
         triggerHaptic('constellation');
       } else if (chainCount >= 2) {
-        banner = `Combo ×${chainCount}! +${pointsGained} pts${hardTag}`;
+        banner = `Combo ×${chainCount}! +${pointsGained} pts${tags}`;
         const maxVal = Math.max(...mergedCells.map((m) => m.value), 2);
-        playMergeSound(maxVal, mutedRef.current);
+        playMergeSound(maxVal, mutedRef.current, chainCount);
+        if (anomalyTriggered) playAnomalySound(mutedRef.current);
         triggerHaptic('merge');
       } else if (mergedCells.length > 0) {
-        if (hardModeDoubleBonus) {
+        if (anomalyTriggered) {
+          banner = `✨ ANOMALIA ×2! +${pointsGained} pts${hardTag}${streakTag}`;
+          playAnomalySound(mutedRef.current);
+        } else if (streakMultiplier > 1) {
+          banner = `${streakMultiplier >= 1.5 ? '⚡ OVERDRIVE' : '🔥 MOMENTUM'} ×${streakMultiplier}! +${pointsGained} pts${hardTag}`;
+        } else if (hardModeDoubleBonus) {
           banner = `🔥 HARD ×2! +${pointsGained} pts`;
         }
         const maxVal = Math.max(...mergedCells.map((m) => m.value));
-        playMergeSound(maxVal, mutedRef.current);
+        playMergeSound(maxVal, mutedRef.current, chainCount);
         triggerHaptic('merge');
       } else {
         playMoveSound(mutedRef.current);
@@ -693,6 +725,28 @@ export const App: React.FC = () => {
         }
       }
 
+      let compCounterBanner: string | null = null;
+      if (
+        (activeMode === 'comp-online' || activeMode === 'vs-cpu') &&
+        !finalState.gameOver &&
+        result.constellations.some((c) => c.multiplier >= 2)
+      ) {
+        const cleared = clearOneDebrisTile(finalState, rngRef.current);
+        if (cleared.cleared) {
+          finalState = cleared.state;
+          compCounterBanner = '🛡️ Contra-ataque! Detrito vaporizado!';
+        }
+      }
+
+      if (result.pointsGained > 0) {
+        const moveNum = finalState.moves;
+        setBestMove((prev) =>
+          !prev || result.pointsGained > prev.points
+            ? { points: result.pointsGained, move: moveNum }
+            : prev,
+        );
+      }
+
       setGameState(finalState);
       updateBestIfNeeded(
         finalState.score,
@@ -728,7 +782,16 @@ export const App: React.FC = () => {
         result.constellations,
         newSectorName,
         result.hardModeDoubleBonus,
+        result.streakMultiplier,
+        result.anomalyTriggered,
       );
+
+      if (compCounterBanner && result.explosions.length === 0) {
+        setFx((prev) => ({
+          ...prev,
+          lastBanner: compCounterBanner,
+        }));
+      }
 
       if (adventureDynamicBanner && result.explosions.length === 0) {
         setFx((prev) => ({
@@ -1637,6 +1700,11 @@ export const App: React.FC = () => {
           )}
 
           {beatRecordThisRun && <div className="record-badge">★ Novo Recorde Pessoal!</div>}
+          {bestMove && bestMove.points > 0 && (
+            <p className="overlay-best-move">
+              Melhor jogada: <strong>+{bestMove.points} pts</strong> (turno {bestMove.move})
+            </p>
+          )}
 
           <div className="overlay-actions">
             <button type="button" className="primary-btn" onClick={handleRestart}>
@@ -1954,9 +2022,29 @@ export const App: React.FC = () => {
             </div>
           )}
 
+          {(gameState.mergeStreak ?? 0) >= 2 && !gameState.gameOver && (
+            <div
+              className={`momentum-pill ${
+                (gameState.mergeStreak ?? 0) >= 5
+                  ? 'is-overdrive'
+                  : (gameState.mergeStreak ?? 0) >= 3
+                    ? 'is-active'
+                    : ''
+              }`}
+              aria-live="polite"
+            >
+              {(gameState.mergeStreak ?? 0) >= 5
+                ? `⚡ Overdrive ×1.5 (${gameState.mergeStreak})`
+                : (gameState.mergeStreak ?? 0) >= 3
+                  ? `🔥 Momentum ×1.25 (${gameState.mergeStreak})`
+                  : `🔥 Streak ${gameState.mergeStreak}`}
+            </div>
+          )}
+
           <BoardView
             board={gameState.board}
             blockedCells={gameState.blockedCells}
+            anomalyCell={gameState.anomalyCell}
             boardGridRef={boardGridRef}
             currentPiece={gameState.currentPiece}
             cursorPos={cursorPos}

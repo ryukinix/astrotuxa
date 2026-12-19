@@ -18,6 +18,8 @@ export const GRID_SIZE = 6;
 export const MAX_NUMBER_TILE = 6;
 export const STAR_VALUE = 7;
 export const SUPERNOVA_MULTIPLIER = 7;
+export const HYPERNOVA_MULTIPLIER = 10;
+export const ANOMALY_TTL = 5;
 export const MIN_ALIGN_COUNT = 3;
 
 /**
@@ -29,6 +31,18 @@ export const MIN_ALIGN_COUNT = 3;
 export function getConstellationMultiplier(count) {
   if (count >= 5) return 2;
   if (count === 4) return 1.5;
+  return 1;
+}
+
+/**
+ * Return the Momentum score multiplier for consecutive turns with merges/explosions.
+ * - 1..2 turns: x1
+ * - 3..4 turns: x1.25 (Momentum)
+ * - 5+ turns: x1.5 (Overdrive)
+ */
+export function getStreakMultiplier(streak) {
+  if (streak >= 5) return 1.5;
+  if (streak >= 3) return 1.25;
   return 1;
 }
 
@@ -315,6 +329,8 @@ export function createInitialState(rng = Math.random, options = {}) {
     score: 0,
     moves: 0,
     supernovas: 0,
+    mergeStreak: 0,
+    anomalyCell: null,
     gameOver: false,
     nextTileId: 1,
   };
@@ -454,6 +470,10 @@ export function placeTile(state, row, col, rng = Math.random, orientationOverrid
       starsCreated: 0,
       chainCount: 0,
       hardModeDoubleBonus: false,
+      mergeStreak: state.mergeStreak ?? 0,
+      streakMultiplier: 1,
+      anomalyTriggered: false,
+      hypernovasCount: 0,
     };
   }
 
@@ -573,6 +593,7 @@ export function placeTile(state, row, col, rng = Math.random, orientationOverrid
       if (adjStars.length === 0) continue;
 
       detonated = true;
+      const isHypernova = adjStars.length >= 2;
       for (const s of adjStars) {
         mergingTiles.push({
           id: s.tile.id,
@@ -603,35 +624,52 @@ export function placeTile(state, row, col, rng = Math.random, orientationOverrid
       const destroyedTiles = [];
       let localSum = 0;
 
-      for (let dr = -1; dr <= 1; dr++) {
-        for (let dc = -1; dc <= 1; dc++) {
-          const nr = pr + dr;
-          const nc = pc + dc;
-          if (nr < 0 || nr >= GRID_SIZE || nc < 0 || nc >= GRID_SIZE) continue;
-
-          const cell = nextBoard[nr][nc];
-          if (cell) {
-            localSum += cell.value;
-            affected.push({ row: nr, col: nc, value: cell.value });
-            const isCollidingStar = (nr === pr && nc === pc) || adjStarKeys.has(`${nr},${nc}`);
-            if (!isCollidingStar) {
-              destroyedTiles.push({
-                id: cell.id,
-                value: cell.value,
-                row: nr,
-                col: nc,
-                dx: dc,
-                dy: dr,
-              });
+      // Hypernova (3+ Stars) blasts the entire row + column cross; Supernova (2 Stars) blasts 3x3.
+      const blastCoords = [];
+      if (isHypernova) {
+        for (let c = 0; c < GRID_SIZE; c++) {
+          blastCoords.push([pr, c, c - pc, 0]);
+        }
+        for (let r = 0; r < GRID_SIZE; r++) {
+          if (r !== pr) blastCoords.push([r, pc, 0, r - pr]);
+        }
+      } else {
+        for (let dr = -1; dr <= 1; dr++) {
+          for (let dc = -1; dc <= 1; dc++) {
+            const nr = pr + dr;
+            const nc = pc + dc;
+            if (nr >= 0 && nr < GRID_SIZE && nc >= 0 && nc < GRID_SIZE) {
+              blastCoords.push([nr, nc, dc, dr]);
             }
-          } else {
-            affected.push({ row: nr, col: nc, value: 0 });
           }
-          nextBoard[nr][nc] = null;
         }
       }
 
-      const pts = localSum * SUPERNOVA_MULTIPLIER;
+      for (const [nr, nc, dc, dr] of blastCoords) {
+        if (isBlockedCell(nr, nc, blockedCells)) continue;
+        const cell = nextBoard[nr][nc];
+        if (cell) {
+          localSum += cell.value;
+          affected.push({ row: nr, col: nc, value: cell.value });
+          const isCollidingStar = (nr === pr && nc === pc) || adjStarKeys.has(`${nr},${nc}`);
+          if (!isCollidingStar) {
+            destroyedTiles.push({
+              id: cell.id,
+              value: cell.value,
+              row: nr,
+              col: nc,
+              dx: Math.sign(dc),
+              dy: Math.sign(dr),
+            });
+          }
+        } else {
+          affected.push({ row: nr, col: nc, value: 0 });
+        }
+        nextBoard[nr][nc] = null;
+      }
+
+      const mult = isHypernova ? HYPERNOVA_MULTIPLIER : SUPERNOVA_MULTIPLIER;
+      const pts = localSum * mult;
       explosionPoints += pts;
       explosions.push({
         row: pr,
@@ -640,6 +678,7 @@ export function placeTile(state, row, col, rng = Math.random, orientationOverrid
         points: pts,
         cells: affected,
         destroyedTiles,
+        isHypernova,
       });
     }
 
@@ -664,8 +703,54 @@ export function placeTile(state, row, col, rng = Math.random, orientationOverrid
       exp.points *= 2;
     }
   }
+
+  // Fusion Momentum Streak: consecutive turns with at least one merge/explosion build multiplier.
+  const hadMergeOrBlast = totalChains > 0;
+  const nextMergeStreak = hadMergeOrBlast ? (state.mergeStreak ?? 0) + 1 : 0;
+  const streakMultiplier = hadMergeOrBlast ? getStreakMultiplier(nextMergeStreak) : 1;
+  if (streakMultiplier > 1) {
+    mergePoints = Math.round(mergePoints * streakMultiplier);
+    explosionPoints = Math.round(explosionPoints * streakMultiplier);
+    for (const exp of explosions) {
+      exp.points = Math.round(exp.points * streakMultiplier);
+    }
+  }
+
+  // Gravity Anomaly Cell (x2): triggers if any merge pivot or explosion center lands on it.
+  const prevAnomaly = state.anomalyCell ?? null;
+  let anomalyTriggered = false;
+  let nextAnomalyCell = null;
+  if (prevAnomaly) {
+    const aKey = `${prevAnomaly.row},${prevAnomaly.col}`;
+    const hitByMerge = mergedPivotMap.has(aKey);
+    const hitByExplosion = explosions.some(
+      (e) => e.row === prevAnomaly.row && e.col === prevAnomaly.col,
+    );
+    if (hitByMerge || hitByExplosion) {
+      anomalyTriggered = true;
+      mergePoints *= 2;
+      explosionPoints *= 2;
+      for (const exp of explosions) {
+        exp.points *= 2;
+      }
+      nextAnomalyCell = null;
+    } else if (prevAnomaly.ttl > 1) {
+      nextAnomalyCell = { ...prevAnomaly, ttl: prevAnomaly.ttl - 1 };
+    }
+  }
+
+  // Spawn a fresh Gravity Anomaly cell after a Supernova/Hypernova if none is active.
+  if (explosions.length > 0 && !nextAnomalyCell) {
+    const emptyCells = getEmptyCells(nextBoard, blockedCells);
+    if (emptyCells.length > 0) {
+      const [ar, ac] = emptyCells[Math.floor(rng() * emptyCells.length)];
+      nextAnomalyCell = { row: ar, col: ac, ttl: ANOMALY_TTL };
+    }
+  }
+
   const pointsGained = mergePoints + explosionPoints;
   const hardModeDoubleBonus = isHardDouble && pointsGained > 0;
+  const hypernovasCount = explosions.filter((e) => e.isHypernova).length;
   const heldPiece = state.heldPiece ?? null;
 
   const draftState = {
@@ -680,6 +765,8 @@ export function placeTile(state, row, col, rng = Math.random, orientationOverrid
     score: state.score + pointsGained,
     moves: state.moves + 1,
     supernovas: state.supernovas + explosions.length,
+    mergeStreak: nextMergeStreak,
+    anomalyCell: nextAnomalyCell,
     gameOver: false,
     nextTileId,
   };
@@ -699,6 +786,10 @@ export function placeTile(state, row, col, rng = Math.random, orientationOverrid
     starsCreated,
     chainCount: totalChains,
     hardModeDoubleBonus,
+    mergeStreak: nextMergeStreak,
+    streakMultiplier,
+    anomalyTriggered,
+    hypernovasCount,
   };
 }
 
@@ -827,19 +918,64 @@ export function applyGravityDown(state) {
 }
 
 /**
+ * Competitive Constellation x2 counter-attack: vaporize one level-1 debris tile from the board.
+ */
+export function clearOneDebrisTile(state, rng = Math.random) {
+  if (state.gameOver) return { cleared: false, cell: null, state };
+  const blocked = state.blockedCells ?? [];
+  const debrisCells = [];
+  for (let r = 0; r < GRID_SIZE; r++) {
+    for (let c = 0; c < GRID_SIZE; c++) {
+      if (isBlockedCell(r, c, blocked)) continue;
+      const tile = state.board[r][c];
+      if (tile && tile.value === 1) {
+        debrisCells.push({ row: r, col: c, tile });
+      }
+    }
+  }
+  if (debrisCells.length === 0) return { cleared: false, cell: null, state };
+
+  const picked = debrisCells[Math.floor(rng() * debrisCells.length)];
+  const nextBoard = cloneBoard(state.board);
+  nextBoard[picked.row][picked.col] = null;
+
+  const nextState = {
+    ...state,
+    board: nextBoard,
+    gameOver: false,
+  };
+  nextState.gameOver = !hasAnyLegalAction(nextState);
+
+  return {
+    cleared: true,
+    cell: { id: picked.tile.id, row: picked.row, col: picked.col, value: 1 },
+    state: nextState,
+  };
+}
+
+/**
  * Dry-run placement preview: simulates placing `piece` at `(row, col)` on `board`
  * to identify all tiles that will merge (including chains), whether a Star (★) will
- * be forged, and the exact 3x3 cells affected if a Supernova will detonate.
+ * be forged, Constellation multipliers, Anomaly triggers, and Supernova/Hypernova blast cells.
  */
-export function previewPlacement(board, piece, row, col, blockedCells = []) {
+export function previewPlacement(
+  board,
+  piece,
+  row,
+  col,
+  blockedCells = [],
+  anomalyCell = null,
+) {
   const dummyState = {
     board,
     currentPiece: piece,
     nextPiece: piece,
     blockedCells,
+    anomalyCell,
     score: 0,
     moves: 0,
     supernovas: 0,
+    mergeStreak: 0,
     gameOver: false,
     nextTileId: 1_000_000,
   };
@@ -851,6 +987,9 @@ export function previewPlacement(board, piece, row, col, blockedCells = []) {
       pivotCoords: [],
       willFormStar: false,
       willExplode: false,
+      willHypernova: false,
+      bestConstellationMult: 1,
+      willTriggerAnomaly: false,
       explosionCells: [],
       pointsGained: 0,
     };
@@ -866,6 +1005,10 @@ export function previewPlacement(board, piece, row, col, blockedCells = []) {
       expMap.set(`${c.row},${c.col}`, { row: c.row, col: c.col });
     }
   }
+  const bestConstellationMult =
+    res.constellations.length > 0
+      ? Math.max(...res.constellations.map((c) => c.multiplier))
+      : 1;
 
   return {
     valid: true,
@@ -873,6 +1016,9 @@ export function previewPlacement(board, piece, row, col, blockedCells = []) {
     pivotCoords: res.mergedCells,
     willFormStar: res.starsCreated > 0,
     willExplode: res.explosions.length > 0,
+    willHypernova: res.hypernovasCount > 0,
+    bestConstellationMult,
+    willTriggerAnomaly: res.anomalyTriggered,
     explosionCells: Array.from(expMap.values()),
     pointsGained: res.pointsGained,
   };

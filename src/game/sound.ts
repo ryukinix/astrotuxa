@@ -37,24 +37,83 @@ export function playMoveSound(muted: boolean): void {
   osc.stop(now + 0.065);
 }
 
-export function playMergeSound(maxMergedValue: number, muted: boolean): void {
+const PENTATONIC_RATIOS = [1, 1.1225, 1.2599, 1.4983, 1.6818, 2];
+
+export function playMergeSound(maxMergedValue: number, muted: boolean, chainCount = 1): void {
   if (muted) return;
   const ctx = getCtx();
   if (!ctx) return;
 
   const now = ctx.currentTime;
-  const baseFreq = 240 + Math.min(maxMergedValue, 7) * 65;
+  const stepIdx = Math.min(Math.max(0, chainCount - 1), PENTATONIC_RATIOS.length - 1);
+  const baseFreq = (240 + Math.min(maxMergedValue, 7) * 58) * PENTATONIC_RATIOS[stepIdx];
 
   const osc = ctx.createOscillator();
   const gain = ctx.createGain();
-  osc.type = maxMergedValue >= 7 ? 'triangle' : 'sine';
+  osc.type = maxMergedValue >= 7 || chainCount >= 3 ? 'triangle' : 'sine';
   osc.frequency.setValueAtTime(baseFreq, now);
   osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.35, now + 0.14);
-  gain.gain.setValueAtTime(0.08, now);
-  gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+  gain.gain.setValueAtTime(0.085, now);
+  gain.gain.exponentialRampToValueAtTime(0.001, now + 0.17);
   osc.connect(gain).connect(ctx.destination);
   osc.start(now);
-  osc.stop(now + 0.17);
+  osc.stop(now + 0.18);
+}
+
+/** Resonant golden chime when triggering a Gravity Anomaly x2 cell. */
+export function playAnomalySound(muted: boolean): void {
+  if (muted) return;
+  const ctx = getCtx();
+  if (!ctx) return;
+
+  const now = ctx.currentTime;
+  const notes = [523.25, 659.25, 1046.5];
+  notes.forEach((freq, idx) => {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    const start = now + idx * 0.035;
+    osc.frequency.setValueAtTime(freq, start);
+    gain.gain.setValueAtTime(0.06, start);
+    gain.gain.exponentialRampToValueAtTime(0.001, start + 0.28);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(start);
+    osc.stop(start + 0.3);
+  });
+}
+
+/** Massive cross-board shockwave + crystalline harmonics for a 3+ Star Hypernova. */
+export function playHypernovaSound(muted: boolean): void {
+  if (muted) return;
+  const ctx = getCtx();
+  if (!ctx) return;
+
+  const now = ctx.currentTime;
+  const sub = ctx.createOscillator();
+  const subGain = ctx.createGain();
+  sub.type = 'sawtooth';
+  sub.frequency.setValueAtTime(175, now);
+  sub.frequency.exponentialRampToValueAtTime(30, now + 0.58);
+  subGain.gain.setValueAtTime(0.18, now);
+  subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.62);
+  sub.connect(subGain).connect(ctx.destination);
+  sub.start(now);
+  sub.stop(now + 0.64);
+
+  const chord = [440, 554.37, 659.25, 880, 1108.73];
+  chord.forEach((freq, idx) => {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    const start = now + 0.04 + idx * 0.035;
+    osc.frequency.setValueAtTime(freq, start);
+    osc.frequency.exponentialRampToValueAtTime(freq * 1.03, start + 0.44);
+    gain.gain.setValueAtTime(0.065, start);
+    gain.gain.exponentialRampToValueAtTime(0.001, start + 0.48);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(start);
+    osc.stop(start + 0.5);
+  });
 }
 
 /** Crystalline ascending arpeggio for 4+ tile Constellations (L/T/Cross). */

@@ -50,8 +50,16 @@ export const RulesModal: React.FC<RulesModalProps> = ({
             <strong>5+ peças = ×2</strong>!
           </li>
           <li>
-            <strong>Supernova 3×3:</strong> encostar duas <strong>Estrelas (★)</strong> explode a
-            área 3×3 ao redor com pontuação <strong>(soma × 7)</strong>.
+            <strong>Supernova 3×3 &amp; Hipernova:</strong> encostar duas <strong>Estrelas (★)</strong>{' '}
+            explode a área 3×3 (<strong>soma × 7</strong>). Conectar <strong>3+ Estrelas (★)</strong>{' '}
+            dispara uma <strong>Hipernova</strong> em cruz completa (linha + coluna inteiras,{' '}
+            <strong>soma × 10</strong>)!
+          </li>
+          <li>
+            <strong>Momentum &amp; Anomalia ×2:</strong> fundir peças em turnos consecutivos ativa{' '}
+            <strong>Momentum ×1,25</strong> (3+ turnos) e <strong>Overdrive ×1,5</strong> (5+ turnos).
+            Após cada Supernova surge uma <strong>Anomalia Gravitacional (×2)</strong> por 5 turnos —
+            faça o pivô cair nela para dobrar os pontos!
           </li>
           <li>
             <strong>Órbita (◎ / tecla H):</strong> guarde ou troque a peça atual 1× por jogada para
