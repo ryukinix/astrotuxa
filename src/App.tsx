@@ -109,6 +109,8 @@ type ActiveMode =
   | 'coop-online'
   | 'comp-online';
 
+type BannerTone = 'default' | 'combo' | 'const' | 'star' | 'super' | 'hyper' | 'anomaly';
+
 interface FxState {
   mergedCells: CellCoord[];
   mergingTiles: MergingTile[];
@@ -117,6 +119,7 @@ interface FxState {
   constellations: ConstellationEvent[];
   moveSeq: number;
   lastBanner: string | null;
+  bannerTone: BannerTone;
 }
 
 const EMPTY_FX: FxState = {
@@ -127,6 +130,7 @@ const EMPTY_FX: FxState = {
   constellations: [],
   moveSeq: 0,
   lastBanner: null,
+  bannerTone: 'default',
 };
 
 function CursorPiecePreview({ piece, compact = false }: { piece: CursorPiece; compact?: boolean }) {
@@ -310,11 +314,13 @@ export const App: React.FC = () => {
       const tags = `${hardTag}${anomalyTag}${streakTag}`;
       const hasHypernova = explosions.some((e) => e.isHypernova);
       let banner: string | null = null;
+      let tone: BannerTone = 'default';
       if (explosions.length > 0) {
         const totalExp = explosions.reduce((acc, e) => acc + e.points, 0);
         banner = hasHypernova
           ? `☄️ HIPERNOVA ×10! +${totalExp} pts${tags}`
-          : `SUPERNOVA 3×3! +${totalExp} pts${tags}`;
+          : `💥 SUPERNOVA 3×3! +${totalExp} pts${tags}`;
+        tone = hasHypernova ? 'hyper' : 'super';
         if (hasHypernova) {
           playHypernovaSound(mutedRef.current);
         } else {
@@ -326,17 +332,20 @@ export const App: React.FC = () => {
         triggerHaptic('supernova');
       } else if (starsCreated > 0) {
         banner = `★ Estrela formada! +${pointsGained} pts${tags}`;
+        tone = 'star';
         playMergeSound(7, mutedRef.current, Math.max(1, chainCount));
         if (anomalyTriggered) playAnomalySound(mutedRef.current);
         triggerHaptic('constellation');
       } else if (constellations.length > 0) {
         const bestMult = Math.max(...constellations.map((c) => c.multiplier));
         banner = `✦ Constelação ×${bestMult}! +${pointsGained} pts${tags}`;
+        tone = 'const';
         playConstellationSound(mutedRef.current);
         if (anomalyTriggered) playAnomalySound(mutedRef.current);
         triggerHaptic('constellation');
       } else if (chainCount >= 2) {
-        banner = `Combo ×${chainCount}! +${pointsGained} pts${tags}`;
+        banner = `⚡ Combo ×${chainCount}! +${pointsGained} pts${tags}`;
+        tone = 'combo';
         const maxVal = Math.max(...mergedCells.map((m) => m.value), 2);
         playMergeSound(maxVal, mutedRef.current, chainCount);
         if (anomalyTriggered) playAnomalySound(mutedRef.current);
@@ -344,11 +353,14 @@ export const App: React.FC = () => {
       } else if (mergedCells.length > 0) {
         if (anomalyTriggered) {
           banner = `✨ ANOMALIA ×2! +${pointsGained} pts${hardTag}${streakTag}`;
+          tone = 'anomaly';
           playAnomalySound(mutedRef.current);
         } else if (streakMultiplier > 1) {
           banner = `${streakMultiplier >= 1.5 ? '⚡ OVERDRIVE' : '🔥 MOMENTUM'} ×${streakMultiplier}! +${pointsGained} pts${hardTag}`;
+          tone = streakMultiplier >= 1.5 ? 'hyper' : 'combo';
         } else if (hardModeDoubleBonus) {
           banner = `🔥 HARD ×2! +${pointsGained} pts`;
+          tone = 'super';
         }
         const maxVal = Math.max(...mergedCells.map((m) => m.value));
         playMergeSound(maxVal, mutedRef.current, chainCount);
@@ -366,6 +378,7 @@ export const App: React.FC = () => {
         constellations,
         moveSeq: prev.moveSeq + 1,
         lastBanner: banner ?? prev.lastBanner,
+        bannerTone: banner ? tone : prev.bannerTone,
       }));
 
       if (fxTimerRef.current !== null) {
@@ -2010,36 +2023,38 @@ export const App: React.FC = () => {
         )}
 
         <div className="board-stage">
-          {fx.lastBanner && (
-            <div className="banner-slot" aria-live="polite">
-              <div className="cosmic-banner">{fx.lastBanner}</div>
-            </div>
-          )}
+          <div className="board-hud-strip" aria-live="polite">
+            {fx.lastBanner ? (
+              <div
+                key={`banner-${fx.moveSeq}-${fx.lastBanner}`}
+                className={`cosmic-banner banner-tone-${fx.bannerTone}`}
+              >
+                {fx.lastBanner}
+              </div>
+            ) : !onboarded && activeMode === 'solo' && gameState.moves === 0 ? (
+              <div className="onboarding-hint">
+                Toque ou arraste para encaixar • 3 iguais evoluem
+              </div>
+            ) : null}
 
-          {!onboarded && activeMode === 'solo' && gameState.moves === 0 && !fx.lastBanner && (
-            <div className="onboarding-hint" aria-live="polite">
-              Toque ou arraste para encaixar • 3 iguais evoluem
-            </div>
-          )}
-
-          {(gameState.mergeStreak ?? 0) >= 2 && !gameState.gameOver && (
-            <div
-              className={`momentum-pill ${
-                (gameState.mergeStreak ?? 0) >= 5
-                  ? 'is-overdrive'
+            {(gameState.mergeStreak ?? 0) >= 2 && !gameState.gameOver && (
+              <div
+                className={`momentum-pill ${
+                  (gameState.mergeStreak ?? 0) >= 5
+                    ? 'is-overdrive'
+                    : (gameState.mergeStreak ?? 0) >= 3
+                      ? 'is-active'
+                      : ''
+                }`}
+              >
+                {(gameState.mergeStreak ?? 0) >= 5
+                  ? `⚡ ×1.5 (${gameState.mergeStreak})`
                   : (gameState.mergeStreak ?? 0) >= 3
-                    ? 'is-active'
-                    : ''
-              }`}
-              aria-live="polite"
-            >
-              {(gameState.mergeStreak ?? 0) >= 5
-                ? `⚡ Overdrive ×1.5 (${gameState.mergeStreak})`
-                : (gameState.mergeStreak ?? 0) >= 3
-                  ? `🔥 Momentum ×1.25 (${gameState.mergeStreak})`
-                  : `🔥 Streak ${gameState.mergeStreak}`}
-            </div>
-          )}
+                    ? `🔥 ×1.25 (${gameState.mergeStreak})`
+                    : `🔥 ${gameState.mergeStreak}×`}
+              </div>
+            )}
+          </div>
 
           <BoardView
             board={gameState.board}

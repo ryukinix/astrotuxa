@@ -608,24 +608,25 @@ input {
   opacity: 0.88;
 }
 
-/* Board stage & floating banner (zero layout shift on the grid) */
+/* Board stage & dedicated notification strip slightly above the grid (zero overlap, zero layout shift) */
 .board-stage {
   position: relative;
   width: 100%;
+  display: flex;
+  flex-direction: column;
 }
 
-.banner-slot {
-  position: absolute;
-  top: 10px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 35;
-  pointer-events: none;
+.board-hud-strip {
+  height: 30px;
+  min-height: 30px;
+  margin-bottom: 6px;
   display: flex;
   align-items: center;
   justify-content: center;
-  width: max-content;
-  max-width: calc(100% - 20px);
+  gap: 6px;
+  padding: 0 4px;
+  pointer-events: none;
+  overflow: hidden;
 }
 
 .subtle-hint {
@@ -636,17 +637,57 @@ input {
 
 .cosmic-banner {
   font-family: 'Orbitron', sans-serif;
-  font-size: 0.82rem;
+  font-size: 0.75rem;
   font-weight: 700;
   color: #fff6d6;
-  background: linear-gradient(90deg, rgba(32, 14, 54, 0.94), rgba(54, 30, 12, 0.94));
-  border: 1px solid rgba(255, 212, 82, 0.78);
+  background: linear-gradient(90deg, rgba(30, 20, 56, 0.92), rgba(48, 30, 22, 0.92));
+  border: 1px solid rgba(255, 212, 82, 0.72);
   border-radius: 999px;
-  padding: 5px 16px;
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.6), 0 0 18px rgba(255, 212, 82, 0.35);
+  padding: 4px 12px;
+  line-height: 1.2;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45), 0 0 12px rgba(255, 212, 82, 0.22);
   backdrop-filter: blur(8px);
   white-space: nowrap;
-  animation: bannerPop 260ms ease-out;
+  animation: bannerPop 220ms ease-out;
+}
+
+.banner-tone-combo {
+  color: #e0f2fe;
+  background: linear-gradient(90deg, rgba(14, 34, 62, 0.94), rgba(30, 41, 82, 0.94));
+  border-color: rgba(56, 189, 248, 0.78);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45), 0 0 12px rgba(56, 189, 248, 0.25);
+}
+
+.banner-tone-const {
+  color: #e0e7ff;
+  background: linear-gradient(90deg, rgba(30, 27, 75, 0.94), rgba(49, 46, 129, 0.94));
+  border-color: rgba(129, 140, 248, 0.82);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45), 0 0 12px rgba(129, 140, 248, 0.28);
+}
+
+.banner-tone-star,
+.banner-tone-anomaly {
+  color: #fef9c3;
+  background: linear-gradient(90deg, rgba(56, 38, 12, 0.94), rgba(71, 46, 10, 0.94));
+  border-color: rgba(250, 204, 21, 0.88);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45), 0 0 14px rgba(250, 204, 21, 0.34);
+}
+
+.banner-tone-super {
+  color: #ffedd5;
+  background: linear-gradient(90deg, rgba(67, 20, 7, 0.95), rgba(88, 28, 13, 0.95));
+  border-color: rgba(251, 146, 60, 0.9);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5), 0 0 16px rgba(251, 146, 60, 0.38);
+}
+
+.banner-tone-hyper {
+  color: #fae8ff;
+  background: linear-gradient(90deg, rgba(74, 4, 78, 0.95), rgba(59, 7, 100, 0.95));
+  border-color: rgba(232, 121, 249, 0.95);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.52), 0 0 18px rgba(217, 70, 239, 0.45);
 }
 
 @keyframes bannerPop {
@@ -2136,18 +2177,13 @@ input {
   pointer-events: none;
 }
 
-/* First-move invisible onboarding hint */
+/* First-move onboarding hint (lives inside .board-hud-strip above grid) */
 .onboarding-hint {
-  position: absolute;
-  top: 12px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 9;
   pointer-events: none;
   white-space: nowrap;
-  padding: 5px 12px;
+  padding: 4px 12px;
   border-radius: 999px;
-  background: rgba(15, 23, 42, 0.88);
+  background: rgba(15, 23, 42, 0.82);
   border: 1px solid rgba(56, 189, 248, 0.45);
   color: #bae6fd;
   font-size: 0.74rem;
@@ -2814,7 +2850,7 @@ input {
   }
 
   .game-column {
-    max-width: clamp(420px, calc(100dvh - 372px), 760px);
+    max-width: clamp(420px, calc(100dvh - 408px), 760px);
     gap: 10px;
   }
 
@@ -2932,22 +2968,23 @@ input {
   background: linear-gradient(135deg, #fde047, #f59e0b);
 }
 
-/* Non-shifting floating Momentum Streak pill */
+/* Momentum Streak pill (lives inside .board-hud-strip above grid) */
 .momentum-pill {
-  position: absolute;
-  top: 8px;
-  right: 10px;
-  z-index: 16;
+  flex-shrink: 0;
   pointer-events: none;
-  padding: 3px 9px;
+  font-family: 'Orbitron', sans-serif;
+  padding: 4px 10px;
   border-radius: 999px;
   font-size: 0.72rem;
   font-weight: 800;
+  line-height: 1.2;
   color: #fef3c7;
-  background: rgba(15, 23, 42, 0.82);
+  background: rgba(15, 23, 42, 0.88);
   border: 1px solid rgba(251, 146, 60, 0.55);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
   backdrop-filter: blur(6px);
+  white-space: nowrap;
+  animation: bannerPop 200ms ease-out;
 }
 
 .momentum-pill.is-active {
