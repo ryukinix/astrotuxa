@@ -110,10 +110,10 @@ describe('Adventure Mode catalog and objective evaluator', () => {
   });
 
   it('awards 1 to 3 stars based on remaining moves', () => {
-    const moon = ADVENTURE_STAGES[1]; // maxMoves: 24
-    expect(computeStageStars(moon, { moves: 10, score: 500 })).toBe(3);
-    expect(computeStageStars(moon, { moves: 18, score: 400 })).toBe(2);
-    expect(computeStageStars(moon, { moves: 24, score: 300 })).toBe(1);
+    const moon = ADVENTURE_STAGES[1]; // maxMoves: 30
+    expect(computeStageStars(moon, { moves: 14, score: 500 })).toBe(3);
+    expect(computeStageStars(moon, { moves: 22, score: 400 })).toBe(2);
+    expect(computeStageStars(moon, { moves: 30, score: 300 })).toBe(1);
   });
 
   it('unlocks stages sequentially starting from Earth', () => {

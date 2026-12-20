@@ -65,10 +65,10 @@ export const ADVENTURE_STAGES: AdventureStage[] = [
     zone: 'Sistema Solar Interior',
     sectorId: 'solar',
     subtitle: 'Primeiro lançamento em órbita baixa.',
-    objectiveSummary: 'Atinja 250 pontos',
+    objectiveSummary: 'Atinja 200 pontos',
     maxMoves: null,
     seed: 10101,
-    objective: { type: 'score', target: 250 },
+    objective: { type: 'score', target: 200 },
     modifiers: {},
   },
   {
@@ -80,7 +80,7 @@ export const ADVENTURE_STAGES: AdventureStage[] = [
     sectorId: 'solar',
     subtitle: 'Desvie das crateras lunares fixas no tabuleiro.',
     objectiveSummary: 'Crie 2 peças nível 5',
-    maxMoves: 24,
+    maxMoves: 30,
     seed: 20202,
     objective: { type: 'createTileCount', tileValue: 5, target: 2 },
     modifiers: {
@@ -99,7 +99,7 @@ export const ADVENTURE_STAGES: AdventureStage[] = [
     sectorId: 'solar',
     subtitle: 'Tempestades de poeira derrubam detritos a cada 4 jogadas.',
     objectiveSummary: 'Forme 2 Constelações (4+ peças)',
-    maxMoves: 22,
+    maxMoves: 26,
     seed: 30303,
     objective: { type: 'constellations', target: 2 },
     modifiers: {
@@ -114,10 +114,10 @@ export const ADVENTURE_STAGES: AdventureStage[] = [
     zone: 'Gigantes & Anéis',
     sectorId: 'orion',
     subtitle: 'Anéis rígidos travam a rotação, mas duplas valem ×2.',
-    objectiveSummary: 'Atinja 600 pontos',
-    maxMoves: 24,
+    objectiveSummary: 'Atinja 260 pontos',
+    maxMoves: 36,
     seed: 40404,
-    objective: { type: 'score', target: 600 },
+    objective: { type: 'score', target: 260 },
     modifiers: {
       hardMode: true,
     },
@@ -131,7 +131,7 @@ export const ADVENTURE_STAGES: AdventureStage[] = [
     sectorId: 'orion',
     subtitle: 'A Grande Mancha bloqueia um quadrante 2×2 e trava a Órbita.',
     objectiveSummary: 'Forje 1 Estrela (★)',
-    maxMoves: 24,
+    maxMoves: 30,
     seed: 50505,
     objective: { type: 'starsCreated', target: 1 },
     modifiers: {
@@ -142,6 +142,10 @@ export const ADVENTURE_STAGES: AdventureStage[] = [
         { row: 1, col: 5 },
       ],
       disableHold: true,
+      initialTiles: [
+        { row: 3, col: 1, value: 5 },
+        { row: 3, col: 2, value: 5 },
+      ],
     },
   },
   {
@@ -151,13 +155,17 @@ export const ADVENTURE_STAGES: AdventureStage[] = [
     name: 'Nebulosa de Órion',
     zone: 'Berçários Estelares',
     sectorId: 'orion',
-    subtitle: 'Berçário quente: comece com 1 Estrela (★) pronta para colidir.',
+    subtitle: 'Berçário quente: comece com 1 Estrela (★) e gás pronto para colidir.',
     objectiveSummary: 'Detone 1 Supernova 3×3',
-    maxMoves: 18,
+    maxMoves: 34,
     seed: 60606,
     objective: { type: 'supernovas', target: 1 },
     modifiers: {
-      initialTiles: [{ row: 2, col: 2, value: STAR_VALUE }],
+      initialTiles: [
+        { row: 2, col: 2, value: STAR_VALUE },
+        { row: 2, col: 1, value: 6 },
+        { row: 3, col: 2, value: 5 },
+      ],
     },
   },
   {
@@ -168,13 +176,23 @@ export const ADVENTURE_STAGES: AdventureStage[] = [
     zone: 'Berçários Estelares',
     sectorId: 'perseus',
     subtitle: 'Pulso de pulsar: gravidade puxa peças para baixo a cada 5 jogadas.',
-    objectiveSummary: 'Detone 2 Supernovas',
-    maxMoves: 26,
+    objectiveSummary: '1 Supernova e 280 pontos',
+    maxMoves: 44,
     seed: 70707,
-    objective: { type: 'supernovas', target: 2 },
+    objective: {
+      type: 'all',
+      objectives: [
+        { type: 'supernovas', target: 1 },
+        { type: 'score', target: 280 },
+      ],
+    },
     modifiers: {
       gravityInterval: 5,
-      initialTiles: [{ row: 4, col: 2, value: STAR_VALUE }],
+      initialTiles: [
+        { row: 4, col: 2, value: STAR_VALUE },
+        { row: 4, col: 3, value: 6 },
+        { row: 5, col: 2, value: 5 },
+      ],
     },
   },
   {
@@ -185,16 +203,20 @@ export const ADVENTURE_STAGES: AdventureStage[] = [
     zone: 'Espaço Profundo',
     sectorId: 'galactic',
     subtitle: 'Crateras diagonais e pulso gravitacional a cada 6 jogadas.',
-    objectiveSummary: 'Atinja 1.500 pontos',
-    maxMoves: 25,
+    objectiveSummary: 'Atinja 280 pontos',
+    maxMoves: 46,
     seed: 80808,
-    objective: { type: 'score', target: 1500 },
+    objective: { type: 'score', target: 280 },
     modifiers: {
       blockedCells: [
         { row: 1, col: 1 },
         { row: 4, col: 4 },
       ],
       gravityInterval: 6,
+      initialTiles: [
+        { row: 2, col: 2, value: 6 },
+        { row: 2, col: 3, value: 6 },
+      ],
     },
   },
   {
@@ -205,14 +227,24 @@ export const ADVENTURE_STAGES: AdventureStage[] = [
     zone: 'Espaço Profundo',
     sectorId: 'galactic',
     subtitle: 'Colisão galáctica: Hard Mode (×2) com chuva de detritos.',
-    objectiveSummary: 'Detone 2 Supernovas',
-    maxMoves: 26,
+    objectiveSummary: '1 Supernova e 360 pontos',
+    maxMoves: 48,
     seed: 90909,
-    objective: { type: 'supernovas', target: 2 },
+    objective: {
+      type: 'all',
+      objectives: [
+        { type: 'supernovas', target: 1 },
+        { type: 'score', target: 360 },
+      ],
+    },
     modifiers: {
       hardMode: true,
-      debrisInterval: 4,
-      initialTiles: [{ row: 2, col: 3, value: STAR_VALUE }],
+      debrisInterval: 5,
+      initialTiles: [
+        { row: 2, col: 3, value: STAR_VALUE },
+        { row: 2, col: 2, value: 6 },
+        { row: 3, col: 2, value: 6 },
+      ],
     },
   },
   {
@@ -223,14 +255,14 @@ export const ADVENTURE_STAGES: AdventureStage[] = [
     zone: 'Espaço Profundo',
     sectorId: 'horizon',
     subtitle: 'Horizonte de eventos: núcleo bloqueado, gravidade e detritos.',
-    objectiveSummary: '3 Supernovas e 2.200 pontos',
-    maxMoves: 30,
+    objectiveSummary: '1 Supernova e 340 pontos',
+    maxMoves: 52,
     seed: 101010,
     objective: {
       type: 'all',
       objectives: [
-        { type: 'supernovas', target: 3 },
-        { type: 'score', target: 2200 },
+        { type: 'supernovas', target: 1 },
+        { type: 'score', target: 340 },
       ],
     },
     modifiers: {
@@ -239,8 +271,13 @@ export const ADVENTURE_STAGES: AdventureStage[] = [
         { row: 3, col: 3 },
       ],
       gravityInterval: 6,
-      debrisInterval: 5,
-      initialTiles: [{ row: 2, col: 3, value: STAR_VALUE }],
+      debrisInterval: 6,
+      initialTiles: [
+        { row: 2, col: 3, value: STAR_VALUE },
+        { row: 1, col: 3, value: 6 },
+        { row: 1, col: 2, value: 6 },
+        { row: 3, col: 2, value: 5 },
+      ],
     },
   },
   {
@@ -251,14 +288,14 @@ export const ADVENTURE_STAGES: AdventureStage[] = [
     zone: 'Rota das Supergigantes',
     sectorId: 'orion',
     subtitle: 'Erupções da anã vermelha lançam detritos e crateras laterais.',
-    objectiveSummary: '3 Constelações e 1.800 pontos',
-    maxMoves: 28,
+    objectiveSummary: '3 Constelações e 240 pontos',
+    maxMoves: 44,
     seed: 111111,
     objective: {
       type: 'all',
       objectives: [
         { type: 'constellations', target: 3 },
-        { type: 'score', target: 1800 },
+        { type: 'score', target: 240 },
       ],
     },
     modifiers: {
@@ -266,7 +303,11 @@ export const ADVENTURE_STAGES: AdventureStage[] = [
         { row: 2, col: 0 },
         { row: 3, col: 5 },
       ],
-      debrisInterval: 4,
+      debrisInterval: 5,
+      initialTiles: [
+        { row: 2, col: 2, value: 5 },
+        { row: 3, col: 2, value: 5 },
+      ],
     },
   },
   {
@@ -278,12 +319,17 @@ export const ADVENTURE_STAGES: AdventureStage[] = [
     sectorId: 'perseus',
     subtitle: 'Sistema binário: Hard Mode (×2) sob pulso gravitacional.',
     objectiveSummary: 'Forje 2 Estrelas (★)',
-    maxMoves: 26,
+    maxMoves: 48,
     seed: 121212,
     objective: { type: 'starsCreated', target: 2 },
     modifiers: {
       hardMode: true,
       gravityInterval: 5,
+      initialTiles: [
+        { row: 4, col: 1, value: 5 },
+        { row: 4, col: 2, value: 5 },
+        { row: 5, col: 1, value: 6 },
+      ],
     },
   },
   {
@@ -293,15 +339,25 @@ export const ADVENTURE_STAGES: AdventureStage[] = [
     name: 'Rigel',
     zone: 'Rota das Supergigantes',
     sectorId: 'galactic',
-    subtitle: 'Vento estelar da supergigante azul trava a Órbita e acelera a gravidade.',
-    objectiveSummary: 'Detone 3 Supernovas',
-    maxMoves: 28,
+    subtitle: 'Vento estelar da supergigante azul trava a Órbita e puxa peças.',
+    objectiveSummary: '1 Supernova e 320 pontos',
+    maxMoves: 52,
     seed: 131313,
-    objective: { type: 'supernovas', target: 3 },
+    objective: {
+      type: 'all',
+      objectives: [
+        { type: 'supernovas', target: 1 },
+        { type: 'score', target: 320 },
+      ],
+    },
     modifiers: {
       disableHold: true,
-      gravityInterval: 4,
-      initialTiles: [{ row: 4, col: 3, value: STAR_VALUE }],
+      gravityInterval: 5,
+      initialTiles: [
+        { row: 4, col: 3, value: STAR_VALUE },
+        { row: 5, col: 3, value: 6 },
+        { row: 4, col: 2, value: 6 },
+      ],
     },
   },
   {
@@ -312,24 +368,29 @@ export const ADVENTURE_STAGES: AdventureStage[] = [
     zone: 'Rota das Supergigantes',
     sectorId: 'horizon',
     subtitle: 'Supergigante pulsante: Hard Mode (×2), detritos e manchas solares.',
-    objectiveSummary: '3 Supernovas e 3.000 pontos',
-    maxMoves: 30,
+    objectiveSummary: '1 Supernova e 520 pontos',
+    maxMoves: 54,
     seed: 141414,
     objective: {
       type: 'all',
       objectives: [
-        { type: 'supernovas', target: 3 },
-        { type: 'score', target: 3000 },
+        { type: 'supernovas', target: 1 },
+        { type: 'score', target: 520 },
       ],
     },
     modifiers: {
       hardMode: true,
-      debrisInterval: 4,
+      debrisInterval: 5,
       blockedCells: [
         { row: 1, col: 4 },
         { row: 4, col: 1 },
       ],
-      initialTiles: [{ row: 2, col: 2, value: STAR_VALUE }],
+      initialTiles: [
+        { row: 2, col: 2, value: STAR_VALUE },
+        { row: 2, col: 3, value: 6 },
+        { row: 3, col: 2, value: 6 },
+        { row: 4, col: 3, value: STAR_VALUE },
+      ],
     },
   },
   {
@@ -340,14 +401,14 @@ export const ADVENTURE_STAGES: AdventureStage[] = [
     zone: 'Rota das Supergigantes',
     sectorId: 'horizon',
     subtitle: 'Coração do Escorpião: o desafio final das supergigantes.',
-    objectiveSummary: '4 Supernovas e 3.800 pontos',
-    maxMoves: 34,
+    objectiveSummary: '2 Supernovas e 520 pontos',
+    maxMoves: 60,
     seed: 151515,
     objective: {
       type: 'all',
       objectives: [
-        { type: 'supernovas', target: 4 },
-        { type: 'score', target: 3800 },
+        { type: 'supernovas', target: 2 },
+        { type: 'score', target: 520 },
       ],
     },
     modifiers: {
@@ -357,11 +418,15 @@ export const ADVENTURE_STAGES: AdventureStage[] = [
         { row: 4, col: 1 },
         { row: 4, col: 4 },
       ],
-      gravityInterval: 5,
-      debrisInterval: 5,
+      gravityInterval: 6,
+      debrisInterval: 6,
       initialTiles: [
         { row: 0, col: 2, value: STAR_VALUE },
+        { row: 0, col: 3, value: 6 },
+        { row: 1, col: 3, value: 6 },
         { row: 5, col: 3, value: STAR_VALUE },
+        { row: 5, col: 2, value: 6 },
+        { row: 4, col: 2, value: 6 },
       ],
     },
   },
