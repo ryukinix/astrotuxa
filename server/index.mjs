@@ -273,8 +273,35 @@ function removeClientFromRoom(ws) {
   });
 }
 
+const DEFAULT_ASSETLINKS_FINGERPRINTS = [
+  '12:83:75:BA:DC:E5:C5:37:67:9C:E5:80:E5:EC:71:9D:42:86:AA:F2:C5:45:81:6B:77:D5:37:2E:47:71:63:5A',
+];
+
+function getAssetLinksPayload() {
+  const extra = String(process.env.ASSETLINKS_SHA256 || '')
+    .split(',')
+    .map((s) => s.trim().toUpperCase())
+    .filter(Boolean);
+  const fingerprints = Array.from(new Set([...DEFAULT_ASSETLINKS_FINGERPRINTS, ...extra]));
+  return [
+    {
+      relation: ['delegate_permission/common.handle_all_urls'],
+      target: {
+        namespace: 'android_app',
+        package_name: 'dev.manoel.astrotuxa',
+        sha256_cert_fingerprints: fingerprints,
+      },
+    },
+  ];
+}
+
 function handleStatic(req, res) {
   const urlObj = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+
+  if (urlObj.pathname === '/.well-known/assetlinks.json') {
+    sendJson(res, 200, getAssetLinksPayload(), true);
+    return;
+  }
 
   if (urlObj.pathname === '/health') {
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });

@@ -23,6 +23,23 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
+            <!-- Verified Android App Links for https://astrotuxa.manoel.dev invite links -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="astrotuxa.manoel.dev" />
+                <data android:scheme="http" android:host="astrotuxa.manoel.dev" />
+            </intent-filter>
+
+            <!-- Custom URI scheme fallback (e.g. astrotuxa://join?room=XXXX) -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="astrotuxa" />
+            </intent-filter>
+
         </activity>
 
         <provider

@@ -108,3 +108,70 @@ export function registerAndroidBackHandler(onBack: () => boolean): () => void {
     }
   };
 }
+
+export interface ParsedInviteLink {
+  room: string;
+  mode: 'coop' | 'comp' | null;
+}
+
+/**
+ * Extract room code and optional mode from web invite URLs
+ * (`https://astrotuxa.manoel.dev/?room=XXXX&mode=comp`) or custom deep links
+ * (`astrotuxa://join?room=XXXX&mode=coop`, `astrotuxa://room/XXXX`).
+ */
+export function parseInviteUrl(rawUrl: string): ParsedInviteLink | null {
+  try {
+    const parsed = new URL(rawUrl);
+    let room = parsed.searchParams.get('room')?.trim().toUpperCase() || '';
+    if (!room) {
+      const pathMatch = parsed.pathname.match(/\/room\/([A-Za-z0-9]{4,8})/i);
+      if (pathMatch) room = pathMatch[1].toUpperCase();
+    }
+    if (!room) return null;
+    const rawMode = parsed.searchParams.get('mode')?.trim().toLowerCase();
+    const mode = rawMode === 'comp' ? 'comp' : rawMode === 'coop' ? 'coop' : null;
+    return { room, mode };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Listen for incoming Android App Links / custom URI deep links via Capacitor App plugin.
+ * Checks cold-start `getLaunchUrl()` and subscribes to warm `appUrlOpen` events.
+ */
+export function registerDeepLinkHandler(onUrl: (url: string) => void): () => void {
+  if (!Capacitor.isNativePlatform()) return () => {};
+  let removed = false;
+  let handle: { remove: () => Promise<void> } | null = null;
+
+  void CapApp.getLaunchUrl()
+    .then((launch) => {
+      if (!removed && launch?.url) {
+        onUrl(launch.url);
+      }
+    })
+    .catch(() => {
+      // Ignore launch URL errors on unsupported platforms
+    });
+
+  void CapApp.addListener('appUrlOpen', ({ url }) => {
+    if (!removed && url) {
+      onUrl(url);
+    }
+  }).then((listener) => {
+    if (removed) {
+      void listener.remove();
+    } else {
+      handle = listener;
+    }
+  });
+
+  return () => {
+    removed = true;
+    if (handle) {
+      void handle.remove();
+      handle = null;
+    }
+  };
+}

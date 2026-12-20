@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "dev.manoel.astrotuxa",
+      "sha256_cert_fingerprints": [
+        "12:83:75:BA:DC:E5:C5:37:67:9C:E5:80:E5:EC:71:9D:42:86:AA:F2:C5:45:81:6B:77:D5:37:2E:47:71:63:5A"
+      ]
+    }
+  }
+]

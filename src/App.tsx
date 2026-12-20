@@ -89,7 +89,13 @@ import {
   type AdventureStage,
 } from './game/adventure';
 import { getStarSystemForSupernovas } from './game/starSystems';
-import { registerAndroidBackHandler, shareOrCopy, triggerHaptic } from './game/native';
+import {
+  parseInviteUrl,
+  registerAndroidBackHandler,
+  registerDeepLinkHandler,
+  shareOrCopy,
+  triggerHaptic,
+} from './game/native';
 import { BoardView, type CursorPos } from './components/BoardView';
 import { TileView } from './components/TileView';
 import { MultiplayerModal, type CpuModeType } from './components/MultiplayerModal';
@@ -670,23 +676,37 @@ export const App: React.FC = () => {
     [triggerFx, updateBestIfNeeded],
   );
 
-  // Check URL invite params on first load (?room=XXXX&mode=coop|comp):
+  // Check URL invite params on first load (web) and incoming native deep links (Android App Links):
   // open the focused invite-join prompt asking only for the player's name and wait.
+  const applyInviteUrl = useCallback((rawUrl: string) => {
+    const invite = parseInviteUrl(rawUrl);
+    if (!invite) return;
+    setInitialJoinCode(invite.room);
+    if (invite.mode) {
+      setMpModalMode(invite.mode);
+    } else {
+      setMpModalMode('coop');
+    }
+    if (!loadPlayerName()) {
+      setPlayerName(pickRandomAstronomyName());
+    }
+    setRulesOpen(false);
+    setDailyModalOpen(false);
+    setProfileModalOpen(false);
+    setPuzzlesModalOpen(false);
+    setAdventureModalOpen(false);
+    setMpModalOpen(true);
+  }, []);
+
   const inviteParsedRef = useRef(false);
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const roomParam = params.get('room')?.trim().toUpperCase();
-    const modeParam = params.get('mode');
-    if (roomParam && !inviteParsedRef.current) {
+    if (!inviteParsedRef.current) {
       inviteParsedRef.current = true;
-      setInitialJoinCode(roomParam);
-      setMpModalMode(modeParam === 'comp' ? 'comp' : 'coop');
-      if (!loadPlayerName()) {
-        setPlayerName(pickRandomAstronomyName());
-      }
-      setMpModalOpen(true);
+      applyInviteUrl(window.location.href);
     }
+    const unregisterDeepLinks = registerDeepLinkHandler(applyInviteUrl);
     return () => {
+      unregisterDeepLinks();
       if (fxTimerRef.current !== null) {
         window.clearTimeout(fxTimerRef.current);
       }
@@ -694,7 +714,7 @@ export const App: React.FC = () => {
         window.clearTimeout(bannerTimerRef.current);
       }
     };
-  }, []);
+  }, [applyInviteUrl]);
 
   const handleRotate = useCallback(
     (delta = 1) => {
