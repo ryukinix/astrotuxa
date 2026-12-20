@@ -63,4 +63,35 @@ describe('resolvePointerTarget magnetic snap & center projection', () => {
     expect(res).not.toBeNull();
     expect(res?.valid).toBe(false);
   });
+
+  it('never wraps or jumps to the opposite side when targeting grid corners', () => {
+    const board = createEmptyBoard();
+    // Top-left corner (0,0) with single and double pieces
+    const tlSingle = resolvePointerTarget(rect, 2, 2, single(1), board);
+    expect(tlSingle?.valid).toBe(true);
+    expect(tlSingle?.anchor).toEqual({ row: 0, col: 0 });
+
+    // Top-right corner (0,5) with horizontal double (ori 0 & 2)
+    const tr0 = resolvePointerTarget(rect, 358, 2, dbl(1, 2, 0), board);
+    expect(tr0?.valid).toBe(true);
+    expect(tr0?.cells).toEqual([
+      { row: 0, col: 4, value: 1 },
+      { row: 0, col: 5, value: 2 },
+    ]);
+
+    const tr2 = resolvePointerTarget(rect, 358, 2, dbl(1, 2, 2), board);
+    expect(tr2?.valid).toBe(true);
+    expect(tr2?.cells).toEqual([
+      { row: 0, col: 5, value: 1 },
+      { row: 0, col: 4, value: 2 },
+    ]);
+
+    // Bottom-right corner (5,5) slightly outside the edge within OUTER_MARGIN_PX
+    const br = resolvePointerTarget(rect, 370, 370, single(3), board);
+    expect(br?.valid).toBe(true);
+    expect(br?.anchor).toEqual({ row: 5, col: 5 });
+
+    // Far outside top-left corner returns null instead of wrapping
+    expect(resolvePointerTarget(rect, -40, -40, single(1), board)).toBeNull();
+  });
 });

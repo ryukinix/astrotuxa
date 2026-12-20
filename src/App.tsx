@@ -219,7 +219,7 @@ export const App: React.FC = () => {
   const [adventureMetrics, setAdventureMetrics] = useState<AdventureMetrics>(() =>
     createInitialAdventureMetrics(),
   );
-  const [adventureStatus, setAdventureStatus] = useState<'playing' | 'won' | 'lost'>('playing');
+  const [adventureStatus, setAdventureStatus] = useState<'playing' | 'finishing' | 'won' | 'lost'>('playing');
   const [adventureStarsEarned, setAdventureStarsEarned] = useState<number>(0);
   const [pendingConfirm, setPendingConfirm] = useState<{
     title: string;
@@ -268,6 +268,7 @@ export const App: React.FC = () => {
   const cpuRngRef = useRef<() => number>(Math.random);
   const fxTimerRef = useRef<number | null>(null);
   const bannerTimerRef = useRef<number | null>(null);
+  const adventureEndTimerRef = useRef<number | null>(null);
   const boardGridRef = useRef<HTMLDivElement | null>(null);
   const orbitBtnRef = useRef<HTMLButtonElement | null>(null);
   const [orbitDropHover, setOrbitDropHover] = useState(false);
@@ -445,6 +446,10 @@ export const App: React.FC = () => {
   );
 
   const closeSocket = useCallback(() => {
+    if (adventureEndTimerRef.current !== null) {
+      window.clearTimeout(adventureEndTimerRef.current);
+      adventureEndTimerRef.current = null;
+    }
     if (wsRef.current) {
       try {
         if (wsRef.current.readyState === WebSocket.OPEN) {
@@ -713,6 +718,9 @@ export const App: React.FC = () => {
       if (bannerTimerRef.current !== null) {
         window.clearTimeout(bannerTimerRef.current);
       }
+      if (adventureEndTimerRef.current !== null) {
+        window.clearTimeout(adventureEndTimerRef.current);
+      }
     };
   }, [applyInviteUrl]);
 
@@ -761,7 +769,13 @@ export const App: React.FC = () => {
         return;
       }
 
-      if (gameState.gameOver || (activeMode === 'puzzle' && puzzleStatus !== 'playing')) return;
+      if (
+        gameState.gameOver ||
+        (activeMode === 'puzzle' && puzzleStatus !== 'playing') ||
+        (activeMode === 'adventure' && adventureStatus !== 'playing')
+      ) {
+        return;
+      }
 
       const prevSector = getStarSystemForSupernovas(gameState.supernovas);
       const result = placeTile(gameState, row, col, rngRef.current);
@@ -787,16 +801,33 @@ export const App: React.FC = () => {
         setAdventureMetrics(nextMetrics);
 
         const evalRes = evaluateStageObjective(activeStage.objective, finalState, nextMetrics);
+        const hasMergeOrBlastFx =
+          result.explosions.length > 0 ||
+          result.mergingTiles.length > 0 ||
+          result.mergedCells.length > 0 ||
+          result.constellations.length > 0;
+        const extraChainMs = Math.max(0, result.chainCount - 1) * 220;
+        const endDelayMs = hasMergeOrBlastFx
+          ? (result.explosions.length > 0 ? 1150 : 860) + extraChainMs + 120
+          : 360;
+
         if (evalRes.completed) {
           const stars = computeStageStars(activeStage, {
             moves: finalState.moves,
             score: finalState.score,
           });
           setAdventureStarsEarned(stars);
-          setAdventureStatus('won');
           setAdventureProgress(saveAdventureStageResult(activeStage.id, stars, finalState.score));
-          playSectorAdvanceSound(mutedRef.current);
-          triggerHaptic('supernova');
+          setAdventureStatus('finishing');
+          if (adventureEndTimerRef.current !== null) {
+            window.clearTimeout(adventureEndTimerRef.current);
+          }
+          adventureEndTimerRef.current = window.setTimeout(() => {
+            adventureEndTimerRef.current = null;
+            setAdventureStatus('won');
+            playSectorAdvanceSound(mutedRef.current);
+            triggerHaptic('supernova');
+          }, endDelayMs);
         } else {
           if (
             activeStage.modifiers.gravityInterval &&
@@ -827,7 +858,14 @@ export const App: React.FC = () => {
             finalState.gameOver ||
             (activeStage.maxMoves !== null && finalState.moves >= activeStage.maxMoves)
           ) {
-            setAdventureStatus('lost');
+            setAdventureStatus('finishing');
+            if (adventureEndTimerRef.current !== null) {
+              window.clearTimeout(adventureEndTimerRef.current);
+            }
+            adventureEndTimerRef.current = window.setTimeout(() => {
+              adventureEndTimerRef.current = null;
+              setAdventureStatus('lost');
+            }, endDelayMs);
           }
         }
       } else if (activeMode === 'puzzle' && activePuzzle) {
@@ -1068,8 +1106,8 @@ export const App: React.FC = () => {
         setCursorPos((prev) => {
           const base = prev ?? { row: 2, col: 2 };
           return {
-            row: (base.row + dr + GRID_SIZE) % GRID_SIZE,
-            col: (base.col + dc + GRID_SIZE) % GRID_SIZE,
+            row: Math.min(GRID_SIZE - 1, Math.max(0, base.row + dr)),
+            col: Math.min(GRID_SIZE - 1, Math.max(0, base.col + dc)),
           };
         });
         return;
@@ -1399,6 +1437,10 @@ export const App: React.FC = () => {
 
   const startAdventureStage = (stage: AdventureStage) => {
     closeSocket();
+    if (adventureEndTimerRef.current !== null) {
+      window.clearTimeout(adventureEndTimerRef.current);
+      adventureEndTimerRef.current = null;
+    }
     const seeded = createSeededRng(stage.seed + Math.floor(Math.random() * 1000));
     rngRef.current = seeded;
     setCompEndsAt(null);
@@ -1593,13 +1635,18 @@ export const App: React.FC = () => {
           ? orbitBtnRef.current.getBoundingClientRect()
           : null;
       let dragged = false;
-      let lastValidAnchor: CursorPos | null = null;
       let lastOrbitHover = false;
 
       const snapAt = (clientX: number, clientY: number) => {
         const rect = cachedGridRect ?? boardGridRef.current?.getBoundingClientRect();
         if (!rect) return null;
-        const targetY = isTouch ? clientY - 52 : clientY;
+        // Keep the touch vertical offset from pushing top-row drags outside the top border.
+        const targetY =
+          isTouch && clientY >= rect.top - 20 && clientY <= rect.bottom + 20
+            ? Math.max(rect.top + 4, clientY - 52)
+            : isTouch
+              ? clientY - 52
+              : clientY;
         return resolvePointerTarget(
           rect,
           clientX,
@@ -1647,11 +1694,9 @@ export const App: React.FC = () => {
           }
           if (overOrbit) {
             handleHoverCell(null);
-            lastValidAnchor = null;
           } else {
             const snap = snapAt(ev.clientX, ev.clientY);
             handleHoverCell(snap ? snap.anchor : null);
-            lastValidAnchor = snap?.valid ? snap.anchor : null;
           }
         }
       };
@@ -1676,10 +1721,9 @@ export const App: React.FC = () => {
             return;
           }
           const snap = snapAt(ev.clientX, ev.clientY);
-          const dropAnchor = snap?.valid ? snap.anchor : lastValidAnchor;
           handleHoverCell(null);
-          if (dropAnchor) {
-            handlePlace(dropAnchor.row, dropAnchor.col);
+          if (snap?.valid) {
+            handlePlace(snap.anchor.row, snap.anchor.col);
           }
         } else {
           handleRotate();
@@ -1773,7 +1817,11 @@ export const App: React.FC = () => {
     activeMode === 'autoplay';
 
   let overlayNode: React.ReactNode = null;
-  if (activeMode === 'adventure' && activeStage && adventureStatus !== 'playing') {
+  if (
+    activeMode === 'adventure' &&
+    activeStage &&
+    (adventureStatus === 'won' || adventureStatus === 'lost')
+  ) {
     const nextStage = ADVENTURE_STAGES[activeStage.index + 1] ?? null;
     overlayNode = (
       <div className="board-overlay">
