@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   GRID_SIZE,
   applyGravityDown,
@@ -18,7 +18,9 @@ import {
   type SupernovaEvent,
 } from '../shared/engine.mjs';
 import {
+  deserializeBoard,
   getWebSocketUrl,
+  serializeBoard,
   type CompFormat,
   type MultiplayerMode,
   type RemotePlayer,
@@ -237,6 +239,9 @@ export const App: React.FC = () => {
   const [mpModalOpen, setMpModalOpen] = useState(false);
   const [mpModalMode, setMpModalMode] = useState<MultiplayerMode>('coop');
   const [compFormat, setCompFormat] = useState<CompFormat>('survival');
+  const [isSpectator, setIsSpectator] = useState(false);
+  const [spectatorCount, setSpectatorCount] = useState(0);
+  const [peekingOpponent, setPeekingOpponent] = useState(false);
   const [compEndsAt, setCompEndsAt] = useState<number | null>(null);
   const [compSecondsLeft, setCompSecondsLeft] = useState<number | null>(null);
   const [playerName, setPlayerName] = useState<string>(
@@ -450,6 +455,9 @@ export const App: React.FC = () => {
     setConnecting(false);
     setRemotePlayers([]);
     setPeerNotice(null);
+    setIsSpectator(false);
+    setSpectatorCount(0);
+    setPeekingOpponent(false);
   }, []);
 
   const ensureSocket = useCallback(
@@ -512,6 +520,9 @@ export const App: React.FC = () => {
           setRoomCode(msg.code);
           setMySlot(msg.slot);
           setRemotePlayers(msg.players);
+          setIsSpectator(false);
+          setSpectatorCount(msg.spectatorCount ?? 0);
+          setPeekingOpponent(false);
           setWaitingForPeer(false);
           setMpModalOpen(false);
           setMpError(null);
@@ -535,9 +546,59 @@ export const App: React.FC = () => {
             setCompSecondsLeft(
               msg.endsAt ? Math.max(0, Math.ceil((msg.endsAt - Date.now()) / 1000)) : null,
             );
+            const initial = createInitialState(seeded, { hardMode: Boolean(msg.hardMode) });
             setActiveMode('comp-online');
-            setGameState(createInitialState(seeded, { hardMode: Boolean(msg.hardMode) }));
+            setGameState(initial);
+            if (ws.readyState === WebSocket.OPEN) {
+              ws.send(
+                JSON.stringify({
+                  type: 'comp_progress',
+                  score: 0,
+                  supernovas: 0,
+                  moves: 0,
+                  gameOver: false,
+                  lastEvent: null,
+                  board: serializeBoard(initial.board),
+                }),
+              );
+            }
           }
+          return;
+        }
+
+        if (msg.type === 'spectator_join') {
+          setRoomCode(msg.code);
+          setMySlot(-1);
+          setRemotePlayers(msg.players);
+          setIsSpectator(true);
+          setSpectatorCount(msg.spectatorCount ?? 1);
+          setPeekingOpponent(false);
+          setWaitingForPeer(false);
+          setMpModalOpen(false);
+          setMpError(null);
+          setPeerNotice(null);
+          setCursorPos(null);
+          setFx(EMPTY_FX);
+
+          if (msg.mode === 'coop') {
+            setCompEndsAt(null);
+            setCompSecondsLeft(null);
+            setActiveMode('coop-online');
+            if (msg.gameState) setGameState(msg.gameState);
+            setOnlineTurn(msg.turnIndex);
+          } else {
+            setCompFormat(msg.compFormat === 'blitz' ? 'blitz' : 'survival');
+            setCompEndsAt(msg.endsAt ?? null);
+            setCompSecondsLeft(
+              msg.endsAt ? Math.max(0, Math.ceil((msg.endsAt - Date.now()) / 1000)) : null,
+            );
+            setActiveMode('comp-online');
+          }
+          return;
+        }
+
+        if (msg.type === 'spectator_count') {
+          setSpectatorCount(msg.count);
           return;
         }
 
@@ -568,7 +629,21 @@ export const App: React.FC = () => {
         if (msg.type === 'comp_disruption') {
           setGameState((prev) => {
             const res = injectDebrisTile(prev, rngRef.current);
-            return res.injected ? res.state : prev;
+            const nextState = res.injected ? res.state : prev;
+            if (res.injected && ws.readyState === WebSocket.OPEN) {
+              ws.send(
+                JSON.stringify({
+                  type: 'comp_progress',
+                  score: nextState.score,
+                  supernovas: nextState.supernovas,
+                  moves: nextState.moves,
+                  gameOver: nextState.gameOver,
+                  lastEvent: 'Recebeu detrito!',
+                  board: serializeBoard(nextState.board),
+                }),
+              );
+            }
+            return nextState;
           });
           playMoveSound(mutedRef.current);
           setFx((prev) => ({
@@ -874,6 +949,7 @@ export const App: React.FC = () => {
             moves: result.state.moves,
             gameOver: result.state.gameOver,
             lastEvent,
+            board: serializeBoard(result.state.board),
           }),
         );
       }
@@ -1471,8 +1547,10 @@ export const App: React.FC = () => {
   const opponent = remotePlayers.find((p) => p.slot !== mySlot);
   const currentOnlinePlayer = remotePlayers.find((p) => p.slot === onlineTurn);
 
-  const isMyCoopTurn = activeMode !== 'coop-online' || onlineTurn === mySlot;
+  const isMyCoopTurn = !isSpectator && (activeMode !== 'coop-online' || onlineTurn === mySlot);
   const boardDisabled =
+    isSpectator ||
+    peekingOpponent ||
     gameState.gameOver ||
     activeMode === 'autoplay' ||
     (activeMode === 'adventure' && adventureStatus !== 'playing') ||
@@ -1615,8 +1693,11 @@ export const App: React.FC = () => {
     ],
   );
 
-  const waitingMessage =
-    activeMode === 'coop-online' && !isMyCoopTurn && !gameState.gameOver && !peerNotice
+  const waitingMessage = isSpectator
+    ? activeMode === 'coop-online'
+      ? `👁 Assistindo • Vez de ${currentOnlinePlayer?.name || 'Jogador'}`
+      : null
+    : activeMode === 'coop-online' && !isMyCoopTurn && !gameState.gameOver && !peerNotice
       ? `Vez de ${currentOnlinePlayer?.name || 'Oponente'}...`
       : null;
 
@@ -1635,8 +1716,25 @@ export const App: React.FC = () => {
 
   const activeOpponent = activeMode === 'vs-cpu' ? cpuOpponentProxy : opponent;
   const isCompMode = activeMode === 'comp-online' || activeMode === 'vs-cpu';
+  const canPeekOpponent = !isSpectator && isCompMode && Boolean(activeOpponent);
+  const opponentBoard = useMemo(() => {
+    if (activeMode === 'vs-cpu' && cpuOpponentState) return cpuOpponentState.board;
+    if (activeMode === 'comp-online' && opponent) return deserializeBoard(opponent.board);
+    return null;
+  }, [activeMode, cpuOpponentState, opponent]);
+  const isDualSpectator = isSpectator && activeMode === 'comp-online';
+  const spectatorPlayerA = remotePlayers[0] ?? null;
+  const spectatorPlayerB = remotePlayers[1] ?? null;
+  const spectatorBoardA = useMemo(
+    () => (isDualSpectator ? deserializeBoard(spectatorPlayerA?.board) : null),
+    [isDualSpectator, spectatorPlayerA?.board],
+  );
+  const spectatorBoardB = useMemo(
+    () => (isDualSpectator ? deserializeBoard(spectatorPlayerB?.board) : null),
+    [isDualSpectator, spectatorPlayerB?.board],
+  );
   const compBothFinished =
-    isCompMode && gameState.gameOver && Boolean(activeOpponent?.gameOver);
+    !isSpectator && isCompMode && gameState.gameOver && Boolean(activeOpponent?.gameOver);
   const compDiff = activeOpponent ? gameState.score - activeOpponent.score : 0;
 
   const isDouble = gameState.currentPiece.kind === 'double';
@@ -1841,7 +1939,7 @@ export const App: React.FC = () => {
     <div className="app-shell" data-sector={activeSectorId}>
       <div className="starfield" aria-hidden="true" />
 
-      <main className="game-column">
+      <main className={`game-column ${isDualSpectator ? 'is-spectator-dual' : ''}`}>
         <header className="top-bar">
           <div className="top-bar-row">
             <h1 className="brand-title">ASTROTUXA</h1>
@@ -2030,7 +2128,32 @@ export const App: React.FC = () => {
           </section>
         )}
 
-        {activeMode === 'coop-online' && (
+        {isSpectator && (
+          <section className="status-strip spectator-strip" aria-live="polite">
+            <div className="spectator-strip-copy">
+              <strong>
+                👁 Modo Telespectador •{' '}
+                {activeMode === 'coop-online' ? 'Colaborativo' : 'Competitivo'}
+              </strong>
+              <span>
+                Sala {roomCode}
+                {spectatorCount > 1 ? ` • ${spectatorCount} assistindo` : ''}
+                {compSecondsLeft !== null
+                  ? ` • ⏱ ${Math.floor(compSecondsLeft / 60)}:${String(compSecondsLeft % 60).padStart(2, '0')}`
+                  : ''}
+              </span>
+            </div>
+            <button
+              type="button"
+              className="daily-rank-btn"
+              onClick={() => startSolo()}
+            >
+              Sair
+            </button>
+          </section>
+        )}
+
+        {activeMode === 'coop-online' && !isSpectator && (
           <section className="status-strip coop-strip" aria-live="polite">
             <div className={`turn-chip ${isMyCoopTurn ? 'is-turn' : ''}`}>
               <span className="dot dot-p1" />
@@ -2042,6 +2165,7 @@ export const App: React.FC = () => {
               <span className="room-pill">
                 Sala {roomCode}
                 {gameState.hardMode ? ' 🔥' : ''}
+                {spectatorCount > 0 ? ` • 👁 ${spectatorCount}` : ''}
               </span>
             )}
           </section>
@@ -2074,7 +2198,7 @@ export const App: React.FC = () => {
           </section>
         )}
 
-        {isCompMode && activeOpponent && (
+        {isCompMode && !isSpectator && activeOpponent && (
           <section className="status-strip comp-strip" aria-live="polite">
             <div className="comp-player">
               <span className="comp-name">{myPlayer?.name || 'Você'}</span>
@@ -2094,15 +2218,42 @@ export const App: React.FC = () => {
                   {String(compSecondsLeft % 60).padStart(2, '0')}
                 </span>
               )}
-              {roomCode && <span className="comp-room">Sala {roomCode}</span>}
+              {roomCode && (
+                <span className="comp-room">
+                  Sala {roomCode}
+                  {spectatorCount > 0 ? ` • 👁 ${spectatorCount}` : ''}
+                </span>
+              )}
               {activeMode === 'vs-cpu' && (
                 <span className="comp-room">{gameState.hardMode ? '🔥 Hard' : 'Offline'}</span>
               )}
             </div>
             <div className="comp-player comp-opponent">
-              <span className="comp-name">
-                {activeOpponent.name} {activeOpponent.gameOver ? '🏁' : ''}
-              </span>
+              <div className="comp-opponent-head">
+                <span className="comp-name">
+                  {activeOpponent.name} {activeOpponent.gameOver ? '🏁' : ''}
+                </span>
+                {canPeekOpponent && (
+                  <button
+                    type="button"
+                    className={`peek-rival-btn ${peekingOpponent ? 'is-active' : ''}`}
+                    onClick={() => setPeekingOpponent((prev) => !prev)}
+                    title={
+                      peekingOpponent
+                        ? 'Voltar para o seu tabuleiro'
+                        : `Espiar o tabuleiro de ${activeOpponent.name}`
+                    }
+                    aria-label={
+                      peekingOpponent
+                        ? 'Voltar para o seu tabuleiro'
+                        : `Ver tabuleiro de ${activeOpponent.name}`
+                    }
+                    aria-pressed={peekingOpponent}
+                  >
+                    {peekingOpponent ? '↩' : '👁'}
+                  </button>
+                )}
+              </div>
               <span className="comp-score">{activeOpponent.score}</span>
               {activeOpponent.lastEvent && (
                 <span className="comp-event">{activeOpponent.lastEvent}</span>
@@ -2111,62 +2262,114 @@ export const App: React.FC = () => {
           </section>
         )}
 
-        <div className="board-stage">
-          <div className="board-hud-strip" aria-live="polite">
-            {fx.lastBanner ? (
-              <div
-                key={`banner-${fx.bannerSeq}`}
-                className={`cosmic-banner banner-tone-${fx.bannerTone}`}
-              >
-                {fx.lastBanner}
+        {isDualSpectator && spectatorBoardA && spectatorBoardB ? (
+          <section className="spectator-dual-grid" aria-label="Tabuleiros dos jogadores">
+            {[
+              { player: spectatorPlayerA, board: spectatorBoardA, label: 'Jogador 1' },
+              { player: spectatorPlayerB, board: spectatorBoardB, label: 'Jogador 2' },
+            ].map(({ player, board, label }, idx) => (
+              <div className="spectator-board-card" key={`spec-board-${idx}`}>
+                <div className="spectator-card-head">
+                  <div className="spectator-card-title">
+                    <span className={`dot ${idx === 0 ? 'dot-p1' : 'dot-p2'}`} />
+                    <strong>{player?.name || label}</strong>
+                    {player?.gameOver && <span className="spectator-done-tag">🏁 FIM</span>}
+                  </div>
+                  <div className="spectator-card-stats">
+                    <span>
+                      <strong>{player?.score ?? 0}</strong> pts
+                    </span>
+                    <span>💥×{player?.supernovas ?? 0}</span>
+                  </div>
+                </div>
+                {player?.lastEvent && (
+                  <div className="spectator-card-event">{player.lastEvent}</div>
+                )}
+                <BoardView
+                  board={board}
+                  currentPiece={gameState.currentPiece}
+                  cursorPos={null}
+                  mergedCells={[]}
+                  mergingTiles={[]}
+                  placedCells={[]}
+                  explosions={[]}
+                  constellations={[]}
+                  moveSeq={0}
+                  disabled
+                  onHoverCell={handleHoverCell}
+                  onPlace={handlePlace}
+                />
               </div>
-            ) : !onboarded && activeMode === 'solo' && gameState.moves === 0 ? (
-              <div className="onboarding-hint">
-                Toque ou arraste para encaixar • 3 iguais evoluem
-              </div>
-            ) : null}
+            ))}
+          </section>
+        ) : (
+          <div className={`board-stage ${peekingOpponent ? 'is-peeking-stage' : ''}`}>
+            <div className="board-hud-strip" aria-live="polite">
+              {peekingOpponent && activeOpponent ? (
+                <button
+                  type="button"
+                  className="peek-return-bar"
+                  onClick={() => setPeekingOpponent(false)}
+                >
+                  👁 Espiando <strong>{activeOpponent.name}</strong> ({activeOpponent.score} pts) •
+                  Voltar ao meu tabuleiro ↩
+                </button>
+              ) : fx.lastBanner ? (
+                <div
+                  key={`banner-${fx.bannerSeq}`}
+                  className={`cosmic-banner banner-tone-${fx.bannerTone}`}
+                >
+                  {fx.lastBanner}
+                </div>
+              ) : !onboarded && activeMode === 'solo' && gameState.moves === 0 ? (
+                <div className="onboarding-hint">
+                  Toque ou arraste para encaixar • 3 iguais evoluem
+                </div>
+              ) : null}
 
-            {(gameState.mergeStreak ?? 0) >= 2 && !gameState.gameOver && (
-              <div
-                className={`momentum-pill ${
-                  (gameState.mergeStreak ?? 0) >= 5
-                    ? 'is-overdrive'
+              {!peekingOpponent && (gameState.mergeStreak ?? 0) >= 2 && !gameState.gameOver && (
+                <div
+                  className={`momentum-pill ${
+                    (gameState.mergeStreak ?? 0) >= 5
+                      ? 'is-overdrive'
+                      : (gameState.mergeStreak ?? 0) >= 3
+                        ? 'is-active'
+                        : ''
+                  }`}
+                >
+                  {(gameState.mergeStreak ?? 0) >= 5
+                    ? `⚡ ×1.5 (${gameState.mergeStreak})`
                     : (gameState.mergeStreak ?? 0) >= 3
-                      ? 'is-active'
-                      : ''
-                }`}
-              >
-                {(gameState.mergeStreak ?? 0) >= 5
-                  ? `⚡ ×1.5 (${gameState.mergeStreak})`
-                  : (gameState.mergeStreak ?? 0) >= 3
-                    ? `🔥 ×1.25 (${gameState.mergeStreak})`
-                    : `🔥 ${gameState.mergeStreak}×`}
-              </div>
-            )}
-          </div>
+                      ? `🔥 ×1.25 (${gameState.mergeStreak})`
+                      : `🔥 ${gameState.mergeStreak}×`}
+                </div>
+              )}
+            </div>
 
-          <BoardView
-            board={gameState.board}
-            blockedCells={gameState.blockedCells}
-            anomalyCell={gameState.anomalyCell}
-            boardGridRef={boardGridRef}
-            currentPiece={gameState.currentPiece}
-            cursorPos={cursorPos}
-            mergedCells={fx.mergedCells}
-            mergingTiles={fx.mergingTiles}
-            placedCells={fx.placedCells}
-            explosions={fx.explosions}
-            constellations={fx.constellations}
-            moveSeq={fx.moveSeq}
-            disabled={boardDisabled}
-            waitingMessage={waitingMessage}
-            onHoverCell={handleHoverCell}
-            onPlace={handlePlace}
-            overlay={overlayNode}
-          />
-        </div>
+            <BoardView
+              board={peekingOpponent && opponentBoard ? opponentBoard : gameState.board}
+              blockedCells={peekingOpponent ? [] : gameState.blockedCells}
+              anomalyCell={peekingOpponent ? null : gameState.anomalyCell}
+              boardGridRef={boardGridRef}
+              currentPiece={gameState.currentPiece}
+              cursorPos={peekingOpponent ? null : cursorPos}
+              mergedCells={peekingOpponent ? [] : fx.mergedCells}
+              mergingTiles={peekingOpponent ? [] : fx.mergingTiles}
+              placedCells={peekingOpponent ? [] : fx.placedCells}
+              explosions={peekingOpponent ? [] : fx.explosions}
+              constellations={peekingOpponent ? [] : fx.constellations}
+              moveSeq={peekingOpponent ? 0 : fx.moveSeq}
+              disabled={boardDisabled}
+              waitingMessage={peekingOpponent ? null : waitingMessage}
+              onHoverCell={handleHoverCell}
+              onPlace={handlePlace}
+              overlay={peekingOpponent ? undefined : overlayNode}
+            />
+          </div>
+        )}
 
         {/* Bottom Cursor Dock: Orbit (Hold) | Current Cursor Piece | Next */}
+        {!isSpectator && (
         <section className="cursor-dock cursor-dock-bottom" aria-label="Peça no cursor">
           <button
             ref={orbitBtnRef}
@@ -2234,6 +2437,7 @@ export const App: React.FC = () => {
             </div>
           </div>
         </section>
+        )}
 
         <footer className="action-bar">
           <div className="stats-inline">

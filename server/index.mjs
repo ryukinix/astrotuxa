@@ -184,9 +184,30 @@ function send(ws, payload) {
   }
 }
 
+function sanitizeBoardSnapshot(raw) {
+  if (!Array.isArray(raw) || raw.length !== 6) return null;
+  const out = [];
+  for (let r = 0; r < 6; r++) {
+    const row = raw[r];
+    if (!Array.isArray(row) || row.length !== 6) return null;
+    const cleanRow = [];
+    for (let c = 0; c < 6; c++) {
+      const v = row[c];
+      cleanRow.push(Number.isInteger(v) && v >= 1 && v <= 7 ? v : null);
+    }
+    out.push(cleanRow);
+  }
+  return out;
+}
+
 function broadcast(room, payload) {
   for (const player of room.players) {
     send(player.ws, payload);
+  }
+  if (Array.isArray(room.spectators)) {
+    for (const spec of room.spectators) {
+      send(spec.ws, payload);
+    }
   }
 }
 
@@ -199,6 +220,7 @@ function publicPlayers(room) {
     moves: p.moves,
     gameOver: p.gameOver,
     lastEvent: p.lastEvent || null,
+    board: room.mode === 'comp' ? p.board || null : null,
   }));
 }
 
@@ -207,17 +229,39 @@ function removeClientFromRoom(ws) {
   if (!code) return;
   const room = rooms.get(code);
   ws._roomCode = null;
+  ws._isSpectator = false;
   if (!room) return;
+
+  // Spectators leaving never disrupt active players.
+  if (Array.isArray(room.spectators) && room.spectators.some((s) => s.ws === ws)) {
+    room.spectators = room.spectators.filter((s) => s.ws !== ws);
+    broadcast(room, {
+      type: 'spectator_count',
+      count: room.spectators.length,
+    });
+    return;
+  }
 
   const leaving = room.players.find((p) => p.ws === ws);
   room.players = room.players.filter((p) => p.ws !== ws);
 
   if (room.players.length === 0) {
+    if (Array.isArray(room.spectators)) {
+      for (const spec of room.spectators) {
+        spec.ws._roomCode = null;
+        spec.ws._isSpectator = false;
+        send(spec.ws, {
+          type: 'peer_left',
+          name: leaving?.name || 'Jogador',
+          players: [],
+        });
+      }
+    }
     rooms.delete(code);
     return;
   }
 
-  // Re-index remaining player to slot 0 and notify them.
+  // Re-index remaining player to slot 0 and notify everyone in the room.
   room.players.forEach((p, idx) => {
     p.slot = idx;
   });
@@ -304,6 +348,7 @@ wss.on('connection', (ws) => {
         moves: 0,
         gameOver: false,
         lastEvent: null,
+        board: null,
       };
       const room = {
         code,
@@ -313,6 +358,7 @@ wss.on('connection', (ws) => {
         seed: null,
         endsAt: null,
         players: [player],
+        spectators: [],
         started: false,
         gameState: null,
         turnIndex: 0,
@@ -343,7 +389,26 @@ wss.on('connection', (ws) => {
         return;
       }
       if (room.players.length >= 2) {
-        send(ws, { type: 'error', message: `Sala "${code}" já está cheia.` });
+        const specName = sanitizeName(msg.name, 'Espectador');
+        room.spectators.push({ ws, name: specName });
+        ws._roomCode = code;
+        ws._isSpectator = true;
+        send(ws, {
+          type: 'spectator_join',
+          code: room.code,
+          mode: room.mode,
+          compFormat: room.compFormat,
+          hardMode: Boolean(room.hardMode),
+          endsAt: room.endsAt,
+          players: publicPlayers(room),
+          gameState: room.gameState,
+          turnIndex: room.turnIndex,
+          spectatorCount: room.spectators.length,
+        });
+        broadcast(room, {
+          type: 'spectator_count',
+          count: room.spectators.length,
+        });
         return;
       }
 
@@ -369,6 +434,7 @@ wss.on('connection', (ws) => {
         moves: 0,
         gameOver: false,
         lastEvent: null,
+        board: null,
       };
       room.players.push(player);
       ws._roomCode = code;
@@ -489,6 +555,9 @@ wss.on('connection', (ws) => {
       player.moves = Math.max(0, Number(msg.moves) || 0);
       player.gameOver = Boolean(msg.gameOver);
       player.lastEvent = msg.lastEvent ? String(msg.lastEvent).slice(0, 64) : null;
+      if (msg.board !== undefined) {
+        player.board = sanitizeBoardSnapshot(msg.board);
+      }
 
       broadcast(room, {
         type: 'comp_state',
@@ -520,6 +589,7 @@ wss.on('connection', (ws) => {
         p.moves = 0;
         p.gameOver = false;
         p.lastEvent = null;
+        p.board = null;
       });
 
       if (room.mode === 'coop') {
@@ -546,6 +616,21 @@ wss.on('connection', (ws) => {
           players: publicPlayers(room),
           gameState: room.gameState,
           turnIndex: room.turnIndex,
+          spectatorCount: room.spectators.length,
+        });
+      }
+      for (const spec of room.spectators) {
+        send(spec.ws, {
+          type: 'spectator_join',
+          code: room.code,
+          mode: room.mode,
+          compFormat: room.compFormat,
+          hardMode: Boolean(room.hardMode),
+          endsAt: room.endsAt,
+          players: publicPlayers(room),
+          gameState: room.gameState,
+          turnIndex: room.turnIndex,
+          spectatorCount: room.spectators.length,
         });
       }
       return;
