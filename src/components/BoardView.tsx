@@ -44,7 +44,7 @@ interface BoardViewProps {
   overlay?: React.ReactNode;
 }
 
-export const BoardView: React.FC<BoardViewProps> = ({
+export const BoardView: React.FC<BoardViewProps> = React.memo(({
   board,
   blockedCells = [],
   anomalyCell = null,
@@ -67,25 +67,33 @@ export const BoardView: React.FC<BoardViewProps> = ({
 }) => {
   const internalGridRef = useRef<HTMLDivElement | null>(null);
   const gridRef = boardGridRef ?? internalGridRef;
+  const gridRectRef = useRef<DOMRect | null>(null);
   const touchSnapRef = useRef<{ row: number; col: number } | null>(null);
   const suppressClickRef = useRef(false);
 
-  const mergedMap = new Map<string, CellCoord>();
-  for (const m of mergedCells) {
-    mergedMap.set(`${m.row},${m.col}`, m);
-  }
-
-  const placedIdSet = new Set(placedCells.map((p) => p.id));
-
-  const blastSet = new Set<string>();
-  const centerPoints = new Map<string, number>();
-
-  for (const exp of explosions) {
-    centerPoints.set(`${exp.row},${exp.col}`, exp.points);
-    for (const c of exp.cells) {
-      blastSet.add(`${c.row},${c.col}`);
+  const mergedMap = useMemo(() => {
+    const map = new Map<string, CellCoord>();
+    for (const m of mergedCells) {
+      map.set(`${m.row},${m.col}`, m);
     }
-  }
+    return map;
+  }, [mergedCells]);
+
+  const placedIdSet = useMemo(() => new Set(placedCells.map((p) => p.id)), [placedCells]);
+
+  const { blastSet, centerPoints, hasHypernovaBlast } = useMemo(() => {
+    const bSet = new Set<string>();
+    const cPts = new Map<string, number>();
+    let hyper = false;
+    for (const exp of explosions) {
+      if (exp.isHypernova) hyper = true;
+      cPts.set(`${exp.row},${exp.col}`, exp.points);
+      for (const c of exp.cells) {
+        bSet.add(`${c.row},${c.col}`);
+      }
+    }
+    return { blastSet: bSet, centerPoints: cPts, hasHypernovaBlast: hyper };
+  }, [explosions]);
 
   const blockedSet = useMemo(
     () => new Set(blockedCells.map((c) => `${c.row},${c.col}`)),
@@ -103,8 +111,10 @@ export const BoardView: React.FC<BoardViewProps> = ({
     return { cells: resolved, valid: allEmpty };
   }, [board, blockedSet, currentPiece, cursorPos, disabled, blackHoleMode]);
 
-  const previewKeySet = new Set(
-    previewCells?.valid ? previewCells.cells.map((c) => `${c.row},${c.col}`) : [],
+  const previewKeySet = useMemo(
+    () =>
+      new Set(previewCells?.valid ? previewCells.cells.map((c) => `${c.row},${c.col}`) : []),
+    [previewCells],
   );
 
   // Full dry-run preview: detects multi-wave merges, L/T alignments, Star creation, Anomaly x2, and Supernova/Hypernova blasts.
@@ -130,8 +140,6 @@ export const BoardView: React.FC<BoardViewProps> = ({
     if (placementPreview.willFormStar) return { text: '★', kind: 'star' };
     return null;
   }, [placementPreview]);
-
-  const hasHypernovaBlast = explosions.some((e) => e.isHypernova);
 
   const alignHintSet = useMemo(() => {
     const set = new Set<string>();
@@ -166,22 +174,28 @@ export const BoardView: React.FC<BoardViewProps> = ({
   const isDanger = !overlay && adjacentEmptyPairs <= 3;
 
   // Collect active tiles with coordinates for GPU-accelerated positioning.
-  const activeTiles: { id: number; value: number; row: number; col: number }[] = [];
-  for (let r = 0; r < GRID_SIZE; r++) {
-    for (let c = 0; c < GRID_SIZE; c++) {
-      const tile = board[r][c];
-      if (tile) {
-        activeTiles.push({ id: tile.id, value: tile.value, row: r, col: c });
+  const activeTiles = useMemo(() => {
+    const list: { id: number; value: number; row: number; col: number }[] = [];
+    for (let r = 0; r < GRID_SIZE; r++) {
+      for (let c = 0; c < GRID_SIZE; c++) {
+        const tile = board[r][c];
+        if (tile) {
+          list.push({ id: tile.id, value: tile.value, row: r, col: c });
+        }
       }
     }
-  }
-  activeTiles.sort((a, b) => a.id - b.id);
+    list.sort((a, b) => a.id - b.id);
+    return list;
+  }, [board]);
 
-  const resolveAtPoint = (clientX: number, clientY: number) => {
+  const resolveAtPoint = (clientX: number, clientY: number, refreshRect = false) => {
     const gridEl = gridRef.current;
     if (!gridEl) return null;
+    if (refreshRect || !gridRectRef.current) {
+      gridRectRef.current = gridEl.getBoundingClientRect();
+    }
+    const rect = gridRectRef.current;
     if (blackHoleMode) {
-      const rect = gridEl.getBoundingClientRect();
       if (
         clientX < rect.left ||
         clientX > rect.right ||
@@ -200,20 +214,13 @@ export const BoardView: React.FC<BoardViewProps> = ({
       );
       return { anchor: { row, col }, valid: board[row][col] !== null };
     }
-    return resolvePointerTarget(
-      gridEl.getBoundingClientRect(),
-      clientX,
-      clientY,
-      currentPiece,
-      board,
-      blockedCells,
-    );
+    return resolvePointerTarget(rect, clientX, clientY, currentPiece, board, blockedCells);
   };
 
   const handleTouchStart = (e: React.TouchEvent) => {
     if (disabled || e.touches.length !== 1) return;
     const t = e.touches[0];
-    const snap = resolveAtPoint(t.clientX, t.clientY);
+    const snap = resolveAtPoint(t.clientX, t.clientY, true);
     if (snap) {
       onHoverCell(snap.anchor);
       touchSnapRef.current = snap.valid ? snap.anchor : null;
@@ -226,7 +233,7 @@ export const BoardView: React.FC<BoardViewProps> = ({
   const handleTouchMove = (e: React.TouchEvent) => {
     if (disabled || e.touches.length !== 1) return;
     const t = e.touches[0];
-    const snap = resolveAtPoint(t.clientX, t.clientY);
+    const snap = resolveAtPoint(t.clientX, t.clientY, false);
     if (snap) {
       onHoverCell(snap.anchor);
       touchSnapRef.current = snap.valid ? snap.anchor : null;
@@ -237,6 +244,7 @@ export const BoardView: React.FC<BoardViewProps> = ({
   };
 
   const handleTouchEnd = (e: React.TouchEvent) => {
+    gridRectRef.current = null;
     if (disabled) {
       touchSnapRef.current = null;
       return;
@@ -258,15 +266,26 @@ export const BoardView: React.FC<BoardViewProps> = ({
     }
   };
 
+  const handleMouseEnter = () => {
+    if (gridRef.current) {
+      gridRectRef.current = gridRef.current.getBoundingClientRect();
+    }
+  };
+
   const handleMouseMove = (e: React.MouseEvent) => {
     if (disabled) return;
-    const snap = resolveAtPoint(e.clientX, e.clientY);
+    const snap = resolveAtPoint(e.clientX, e.clientY, false);
     onHoverCell(snap ? snap.anchor : null);
+  };
+
+  const handleMouseLeave = () => {
+    gridRectRef.current = null;
+    onHoverCell(null);
   };
 
   const handleBoardClick = (e: React.MouseEvent) => {
     if (disabled || suppressClickRef.current) return;
-    const snap = resolveAtPoint(e.clientX, e.clientY);
+    const snap = resolveAtPoint(e.clientX, e.clientY, true);
     if (snap && snap.valid) {
       if (blackHoleMode && onBlackHoleTarget) {
         onBlackHoleTarget(snap.anchor.row, snap.anchor.col);
@@ -290,8 +309,9 @@ export const BoardView: React.FC<BoardViewProps> = ({
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
+      onMouseEnter={handleMouseEnter}
       onMouseMove={handleMouseMove}
-      onMouseLeave={() => onHoverCell(null)}
+      onMouseLeave={handleMouseLeave}
       onClick={handleBoardClick}
       role="grid"
       aria-label="Tabuleiro 6 por 6 do AstroTuxa"
@@ -576,4 +596,4 @@ export const BoardView: React.FC<BoardViewProps> = ({
       {overlay}
     </div>
   );
-};
+});

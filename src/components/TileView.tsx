@@ -137,7 +137,7 @@ function CelestialGlyph({ value }: { value: number }) {
   }
 }
 
-export const TileView: React.FC<TileViewProps> = ({ value, isNew, isMerged }) => {
+export const TileView: React.FC<TileViewProps> = React.memo(({ value, isNew, isMerged }) => {
   const meta = getTileMeta(value);
   const isStar = value === STAR_VALUE;
   const classes = [
@@ -156,4 +156,4 @@ export const TileView: React.FC<TileViewProps> = ({ value, isNew, isMerged }) =>
       <span className="tile-label">{meta.label}</span>
     </div>
   );
-};
+});

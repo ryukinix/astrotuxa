@@ -170,7 +170,16 @@ export const App: React.FC = () => {
   const [activeMode, setActiveMode] = useState<ActiveMode>('solo');
   const [gameState, setGameState] = useState<GameState>(() => createInitialState());
   const [cursorPos, setCursorPos] = useState<CursorPos | null>(null);
-  const [dragOverlay, setDragOverlay] = useState<{ x: number; y: number } | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
+  const dragFloatingRef = useRef<HTMLDivElement | null>(null);
+  const dragPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const handleHoverCell = useCallback((next: CursorPos | null) => {
+    setCursorPos((prev) =>
+      prev === next || (prev && next && prev.row === next.row && prev.col === next.col)
+        ? prev
+        : next,
+    );
+  }, []);
   const [bestScore, setBestScore] = useState<number>(() => loadBestScore());
   const [hardBestScore, setHardBestScore] = useState<number>(() => loadHardBestScore());
   const [profileStats, setProfileStats] = useState<ProfileStats>(() => loadProfileStats());
@@ -1480,15 +1489,21 @@ export const App: React.FC = () => {
       const isTouch = e.pointerType === 'touch';
       const piece = gameState.currentPiece;
       const board = gameState.board;
+      const cachedGridRect = boardGridRef.current?.getBoundingClientRect() ?? null;
+      const cachedOrbitRect =
+        !gameState.disableHold && orbitBtnRef.current
+          ? orbitBtnRef.current.getBoundingClientRect()
+          : null;
       let dragged = false;
       let lastValidAnchor: CursorPos | null = null;
+      let lastOrbitHover = false;
 
       const snapAt = (clientX: number, clientY: number) => {
-        const gridEl = boardGridRef.current;
-        if (!gridEl) return null;
+        const rect = cachedGridRect ?? boardGridRef.current?.getBoundingClientRect();
+        if (!rect) return null;
         const targetY = isTouch ? clientY - 52 : clientY;
         return resolvePointerTarget(
-          gridEl.getBoundingClientRect(),
+          rect,
           clientX,
           targetY,
           piece,
@@ -1498,36 +1513,46 @@ export const App: React.FC = () => {
       };
 
       const isOverOrbit = (clientX: number, clientY: number) => {
-        if (gameState.disableHold) return false;
-        const orbitEl = orbitBtnRef.current;
-        if (!orbitEl) return false;
-        const rect = orbitEl.getBoundingClientRect();
+        if (!cachedOrbitRect) return false;
         const pad = 14;
         const hitPoint = (px: number, py: number) =>
-          px >= rect.left - pad &&
-          px <= rect.right + pad &&
-          py >= rect.top - pad &&
-          py <= rect.bottom + pad;
+          px >= cachedOrbitRect.left - pad &&
+          px <= cachedOrbitRect.right + pad &&
+          py >= cachedOrbitRect.top - pad &&
+          py <= cachedOrbitRect.bottom + pad;
         const targetY = isTouch ? clientY - 52 : clientY;
         return hitPoint(clientX, clientY) || hitPoint(clientX, targetY);
       };
 
+      const updateFloatingPos = (x: number, y: number) => {
+        dragPosRef.current = { x, y };
+        const el = dragFloatingRef.current;
+        if (el) {
+          el.style.transform = `translate3d(${x}px, ${y}px, 0) translate(-50%, -50%)`;
+        }
+      };
+
       const onMove = (ev: PointerEvent) => {
         const dist = Math.hypot(ev.clientX - startX, ev.clientY - startY);
+        const targetY = isTouch ? ev.clientY - 52 : ev.clientY;
         if (!dragged && dist >= 10) {
           dragged = true;
+          dragPosRef.current = { x: ev.clientX, y: targetY };
+          setIsDragging(true);
         }
         if (dragged) {
-          const targetY = isTouch ? ev.clientY - 52 : ev.clientY;
-          setDragOverlay({ x: ev.clientX, y: targetY });
-          if (isOverOrbit(ev.clientX, ev.clientY)) {
-            setOrbitDropHover(true);
-            setCursorPos(null);
+          updateFloatingPos(ev.clientX, targetY);
+          const overOrbit = isOverOrbit(ev.clientX, ev.clientY);
+          if (overOrbit !== lastOrbitHover) {
+            lastOrbitHover = overOrbit;
+            setOrbitDropHover(overOrbit);
+          }
+          if (overOrbit) {
+            handleHoverCell(null);
             lastValidAnchor = null;
           } else {
-            setOrbitDropHover(false);
             const snap = snapAt(ev.clientX, ev.clientY);
-            setCursorPos(snap ? snap.anchor : null);
+            handleHoverCell(snap ? snap.anchor : null);
             lastValidAnchor = snap?.valid ? snap.anchor : null;
           }
         }
@@ -1541,17 +1566,20 @@ export const App: React.FC = () => {
 
       const onUp = (ev: PointerEvent) => {
         cleanup();
-        setOrbitDropHover(false);
+        if (lastOrbitHover) {
+          lastOrbitHover = false;
+          setOrbitDropHover(false);
+        }
         if (dragged) {
-          setDragOverlay(null);
+          setIsDragging(false);
           if (isOverOrbit(ev.clientX, ev.clientY)) {
-            setCursorPos(null);
+            handleHoverCell(null);
             handleHold();
             return;
           }
           const snap = snapAt(ev.clientX, ev.clientY);
           const dropAnchor = snap?.valid ? snap.anchor : lastValidAnchor;
-          setCursorPos(null);
+          handleHoverCell(null);
           if (dropAnchor) {
             handlePlace(dropAnchor.row, dropAnchor.col);
           }
@@ -1562,9 +1590,12 @@ export const App: React.FC = () => {
 
       const onCancel = () => {
         cleanup();
-        setOrbitDropHover(false);
-        setDragOverlay(null);
-        setCursorPos(null);
+        if (lastOrbitHover) {
+          lastOrbitHover = false;
+          setOrbitDropHover(false);
+        }
+        if (dragged) setIsDragging(false);
+        handleHoverCell(null);
       };
 
       window.addEventListener('pointermove', onMove);
@@ -1578,6 +1609,7 @@ export const App: React.FC = () => {
       gameState.currentPiece,
       gameState.disableHold,
       handleHold,
+      handleHoverCell,
       handlePlace,
       handleRotate,
     ],
@@ -2128,7 +2160,7 @@ export const App: React.FC = () => {
             moveSeq={fx.moveSeq}
             disabled={boardDisabled}
             waitingMessage={waitingMessage}
-            onHoverCell={setCursorPos}
+            onHoverCell={handleHoverCell}
             onPlace={handlePlace}
             overlay={overlayNode}
           />
@@ -2167,7 +2199,7 @@ export const App: React.FC = () => {
             type="button"
             className={`cursor-rotate-btn is-draggable ${isDouble && !gameState.hardMode ? 'is-rotatable' : ''} ${
               gameState.hardMode && isDouble ? 'is-rotation-locked' : ''
-            } ${dragOverlay ? 'is-dragging' : ''}`}
+            } ${isDragging ? 'is-dragging' : ''}`}
             onPointerDown={handleCursorPointerDown}
             onKeyDown={(e) => {
               if (e.key === 'Enter' || e.key === ' ') {
@@ -2390,11 +2422,12 @@ export const App: React.FC = () => {
         onClose={() => setDailyModalOpen(false)}
       />
 
-      {dragOverlay && (
+      {isDragging && (
         <div
+          ref={dragFloatingRef}
           className="drag-floating-piece"
           style={{
-            transform: `translate3d(${dragOverlay.x}px, ${dragOverlay.y}px, 0) translate(-50%, -50%)`,
+            transform: `translate3d(${dragPosRef.current.x}px, ${dragPosRef.current.y}px, 0) translate(-50%, -50%)`,
           }}
           aria-hidden="true"
         >
