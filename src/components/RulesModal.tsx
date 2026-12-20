@@ -62,8 +62,9 @@ export const RulesModal: React.FC<RulesModalProps> = ({
             faça o pivô cair nela para dobrar os pontos!
           </li>
           <li>
-            <strong>Órbita (◎ / tecla H):</strong> guarde ou troque a peça atual 1× por jogada para
-            escapar de situações difíceis.
+            <strong>Órbita (◎ / tecla H):</strong> guarde ou troque a peça atual{' '}
+            <strong>a qualquer momento</strong> da jogada — clique na Órbita,{' '}
+            <strong>arraste a peça até ela</strong> ou pressione <code>H</code>.
           </li>
           <li>
             <strong>🔥 Hard Mode:</strong> trava a rotação das peças, mas{' '}

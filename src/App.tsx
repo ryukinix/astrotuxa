@@ -249,6 +249,8 @@ export const App: React.FC = () => {
   const fxTimerRef = useRef<number | null>(null);
   const bannerTimerRef = useRef<number | null>(null);
   const boardGridRef = useRef<HTMLDivElement | null>(null);
+  const orbitBtnRef = useRef<HTMLButtonElement | null>(null);
+  const [orbitDropHover, setOrbitDropHover] = useState(false);
   const lastWheelRef = useRef<number>(0);
   const mutedRef = useRef(muted);
   mutedRef.current = muted;
@@ -738,7 +740,7 @@ export const App: React.FC = () => {
             ...result.state,
             currentPiece: activePuzzle.pieces[nextIdx] ?? result.state.currentPiece,
             nextPiece: activePuzzle.pieces[nextIdx + 1] ?? result.state.nextPiece,
-            holdUsedThisTurn: true,
+            disableHold: true,
           };
         }
       }
@@ -881,7 +883,7 @@ export const App: React.FC = () => {
   );
 
   const handleHold = useCallback(() => {
-    if (mpModalOpen || rulesOpen || gameState.gameOver || gameState.holdUsedThisTurn) return;
+    if (mpModalOpen || rulesOpen || gameState.gameOver || gameState.disableHold) return;
     if (activeMode === 'coop-online') {
       if (onlineTurn !== mySlot || peerNotice) return;
       if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
@@ -1495,6 +1497,21 @@ export const App: React.FC = () => {
         );
       };
 
+      const isOverOrbit = (clientX: number, clientY: number) => {
+        if (gameState.disableHold) return false;
+        const orbitEl = orbitBtnRef.current;
+        if (!orbitEl) return false;
+        const rect = orbitEl.getBoundingClientRect();
+        const pad = 14;
+        const hitPoint = (px: number, py: number) =>
+          px >= rect.left - pad &&
+          px <= rect.right + pad &&
+          py >= rect.top - pad &&
+          py <= rect.bottom + pad;
+        const targetY = isTouch ? clientY - 52 : clientY;
+        return hitPoint(clientX, clientY) || hitPoint(clientX, targetY);
+      };
+
       const onMove = (ev: PointerEvent) => {
         const dist = Math.hypot(ev.clientX - startX, ev.clientY - startY);
         if (!dragged && dist >= 10) {
@@ -1503,9 +1520,16 @@ export const App: React.FC = () => {
         if (dragged) {
           const targetY = isTouch ? ev.clientY - 52 : ev.clientY;
           setDragOverlay({ x: ev.clientX, y: targetY });
-          const snap = snapAt(ev.clientX, ev.clientY);
-          setCursorPos(snap ? snap.anchor : null);
-          lastValidAnchor = snap?.valid ? snap.anchor : null;
+          if (isOverOrbit(ev.clientX, ev.clientY)) {
+            setOrbitDropHover(true);
+            setCursorPos(null);
+            lastValidAnchor = null;
+          } else {
+            setOrbitDropHover(false);
+            const snap = snapAt(ev.clientX, ev.clientY);
+            setCursorPos(snap ? snap.anchor : null);
+            lastValidAnchor = snap?.valid ? snap.anchor : null;
+          }
         }
       };
 
@@ -1517,8 +1541,14 @@ export const App: React.FC = () => {
 
       const onUp = (ev: PointerEvent) => {
         cleanup();
+        setOrbitDropHover(false);
         if (dragged) {
           setDragOverlay(null);
+          if (isOverOrbit(ev.clientX, ev.clientY)) {
+            setCursorPos(null);
+            handleHold();
+            return;
+          }
           const snap = snapAt(ev.clientX, ev.clientY);
           const dropAnchor = snap?.valid ? snap.anchor : lastValidAnchor;
           setCursorPos(null);
@@ -1532,6 +1562,7 @@ export const App: React.FC = () => {
 
       const onCancel = () => {
         cleanup();
+        setOrbitDropHover(false);
         setDragOverlay(null);
         setCursorPos(null);
       };
@@ -1540,7 +1571,16 @@ export const App: React.FC = () => {
       window.addEventListener('pointerup', onUp);
       window.addEventListener('pointercancel', onCancel);
     },
-    [boardDisabled, gameState.board, gameState.currentPiece, handlePlace, handleRotate],
+    [
+      boardDisabled,
+      gameState.blockedCells,
+      gameState.board,
+      gameState.currentPiece,
+      gameState.disableHold,
+      handleHold,
+      handlePlace,
+      handleRotate,
+    ],
   );
 
   const waitingMessage =
@@ -2097,18 +2137,17 @@ export const App: React.FC = () => {
         {/* Bottom Cursor Dock: Orbit (Hold) | Current Cursor Piece | Next */}
         <section className="cursor-dock cursor-dock-bottom" aria-label="Peça no cursor">
           <button
+            ref={orbitBtnRef}
             type="button"
-            className={`tactical-slot orbit-btn ${
-              gameState.holdUsedThisTurn || gameState.disableHold ? 'is-used' : ''
+            className={`tactical-slot orbit-btn ${gameState.disableHold ? 'is-used' : ''} ${
+              orbitDropHover ? 'is-drop-target' : ''
             }`}
             onClick={handleHold}
-            disabled={
-              boardDisabled || Boolean(gameState.holdUsedThisTurn) || Boolean(gameState.disableHold)
-            }
+            disabled={boardDisabled || Boolean(gameState.disableHold)}
             title={
               gameState.disableHold
                 ? 'Órbita bloqueada nesta fase'
-                : 'Órbita: guardar ou trocar a peça atual (1× por jogada, tecla H)'
+                : 'Órbita: guardar ou trocar a peça atual a qualquer momento (clique, arraste ou tecla H)'
             }
             aria-label="Órbita: guardar ou trocar peça"
           >

@@ -165,7 +165,7 @@ export function createPuzzleInitialState(puzzle: CuratedPuzzle): GameState {
     currentPiece,
     nextPiece,
     heldPiece: null,
-    holdUsedThisTurn: true, // disable Orbit inside curated puzzles so move sequence stays exact
+    disableHold: true, // disable Orbit inside curated puzzles so move sequence stays exact
     hardMode: Boolean(puzzle.hardMode),
     score: 0,
     moves: 0,

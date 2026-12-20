@@ -377,18 +377,25 @@ describe('AstroTuxa 6x6 single & double cursor placement engine', () => {
     expect(countAdjacentEmptyPairs(almostFull)).toBe(2);
   });
 
-  it('supports Orbit (Hold) once per turn without consuming the turn', () => {
+  it('supports Orbit (Hold) at any time during a turn without consuming the turn or rerolling', () => {
     const gridEmpty = Array.from({ length: 6 }, () => Array<number | null>(6).fill(null));
     const st0 = makeState(gridEmpty, single(1), dbl(2, 3));
     const hold1 = swapHoldPiece(st0, () => 0.1);
     expect(hold1.swapped).toBe(true);
     expect(hold1.state.heldPiece?.values).toEqual([1]);
     expect(hold1.state.currentPiece.values).toEqual([2, 3]);
-    expect(hold1.state.holdUsedThisTurn).toBe(true);
+    const upcomingAfterFirst = hold1.state.nextPiece;
 
-    // Second hold in the same turn is blocked
-    const holdAgain = swapHoldPiece(hold1.state, () => 0.1);
-    expect(holdAgain.swapped).toBe(false);
+    // Swapping again in the same turn swaps current <-> held without rerolling nextPiece
+    const holdAgain = swapHoldPiece(hold1.state, () => 0.9);
+    expect(holdAgain.swapped).toBe(true);
+    expect(holdAgain.state.currentPiece.values).toEqual([1]);
+    expect(holdAgain.state.heldPiece?.values).toEqual([2, 3]);
+    expect(holdAgain.state.nextPiece).toEqual(upcomingAfterFirst);
+
+    // Explicitly disabled Orbit (e.g. Jupiter stage / puzzles) remains blocked
+    const blocked = swapHoldPiece({ ...holdAgain.state, disableHold: true }, () => 0.1);
+    expect(blocked.swapped).toBe(false);
   });
 
   it('produces identical piece streams with createSeededRng and injects debris on disruption', () => {

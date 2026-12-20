@@ -3008,3 +3008,12 @@ input {
 .overlay-best-move strong {
   color: #fde047;
 }
+
+/* Orbit drag-and-drop hover target */
+.orbit-btn.is-drop-target {
+  border-color: rgba(56, 189, 248, 0.95);
+  background: rgba(14, 116, 144, 0.36);
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.55), 0 0 18px rgba(56, 189, 248, 0.45);
+  transform: scale(1.06);
+  transition: transform 120ms ease, box-shadow 120ms ease, border-color 120ms ease;
+}

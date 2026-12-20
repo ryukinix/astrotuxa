@@ -343,7 +343,7 @@ export function hasAnyLegalAction(state) {
   const hardMode = Boolean(state.hardMode);
   const blocked = state.blockedCells ?? [];
   if (canPlacePieceAnywhere(state.board, state.currentPiece, hardMode, blocked)) return true;
-  if (!state.disableHold && !state.holdUsedThisTurn) {
+  if (!state.disableHold) {
     const candidate = state.heldPiece ?? state.nextPiece;
     if (candidate && canPlacePieceAnywhere(state.board, candidate, hardMode, blocked)) return true;
   }
@@ -795,10 +795,10 @@ export function placeTile(state, row, col, rng = Math.random, orientationOverrid
 
 /**
  * Orbit (Hold): store currentPiece and swap in heldPiece (or nextPiece if Orbit is empty).
- * Usable once per turn without consuming the turn.
+ * Usable at any time during a turn without consuming the turn.
  */
 export function swapHoldPiece(state, rng = Math.random) {
-  if (state.gameOver || state.holdUsedThisTurn || state.disableHold) {
+  if (state.gameOver || state.disableHold) {
     return { swapped: false, state };
   }
 
@@ -824,7 +824,7 @@ export function swapHoldPiece(state, rng = Math.random) {
     currentPiece: nextCurrentPiece,
     nextPiece: nextUpcomingPiece,
     heldPiece: storedPiece,
-    holdUsedThisTurn: true,
+    holdUsedThisTurn: false,
     gameOver: false,
   };
   nextState.gameOver = !hasAnyLegalAction(nextState);
