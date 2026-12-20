@@ -118,6 +118,7 @@ interface FxState {
   explosions: SupernovaEvent[];
   constellations: ConstellationEvent[];
   moveSeq: number;
+  bannerSeq: number;
   lastBanner: string | null;
   bannerTone: BannerTone;
 }
@@ -129,6 +130,7 @@ const EMPTY_FX: FxState = {
   explosions: [],
   constellations: [],
   moveSeq: 0,
+  bannerSeq: 0,
   lastBanner: null,
   bannerTone: 'default',
 };
@@ -377,6 +379,7 @@ export const App: React.FC = () => {
         explosions,
         constellations,
         moveSeq: prev.moveSeq + 1,
+        bannerSeq: banner ? prev.bannerSeq + 1 : prev.bannerSeq,
         lastBanner: banner ?? prev.lastBanner,
         bannerTone: banner ? tone : prev.bannerTone,
       }));
@@ -559,7 +562,9 @@ export const App: React.FC = () => {
           playMoveSound(mutedRef.current);
           setFx((prev) => ({
             ...prev,
+            bannerSeq: prev.bannerSeq + 1,
             lastBanner: `☄️ Supernova de ${msg.fromName}! +1 bloco`,
+            bannerTone: 'super',
           }));
           if (bannerTimerRef.current !== null) {
             window.clearTimeout(bannerTimerRef.current);
@@ -802,15 +807,25 @@ export const App: React.FC = () => {
       if (compCounterBanner && result.explosions.length === 0) {
         setFx((prev) => ({
           ...prev,
+          bannerSeq: prev.bannerSeq + 1,
           lastBanner: compCounterBanner,
+          bannerTone: 'const',
         }));
       }
 
       if (adventureDynamicBanner && result.explosions.length === 0) {
         setFx((prev) => ({
           ...prev,
+          bannerSeq: prev.bannerSeq + 1,
           lastBanner: adventureDynamicBanner,
+          bannerTone: 'super',
         }));
+        if (bannerTimerRef.current !== null) {
+          window.clearTimeout(bannerTimerRef.current);
+        }
+        bannerTimerRef.current = window.setTimeout(() => {
+          setFx((prev) => ({ ...prev, lastBanner: null }));
+        }, 2600);
         triggerHaptic('danger');
       }
 
@@ -1138,7 +1153,9 @@ export const App: React.FC = () => {
           });
           setFx((prev) => ({
             ...prev,
+            bannerSeq: prev.bannerSeq + 1,
             lastBanner: `☄️ ${CPU_DIFFICULTY_LABEL[cpuDifficulty]} enviou detrito!`,
+            bannerTone: 'super',
           }));
           triggerHaptic('danger');
         }
@@ -2026,7 +2043,7 @@ export const App: React.FC = () => {
           <div className="board-hud-strip" aria-live="polite">
             {fx.lastBanner ? (
               <div
-                key={`banner-${fx.moveSeq}-${fx.lastBanner}`}
+                key={`banner-${fx.bannerSeq}`}
                 className={`cosmic-banner banner-tone-${fx.bannerTone}`}
               >
                 {fx.lastBanner}
