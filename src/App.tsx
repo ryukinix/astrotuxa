@@ -1942,7 +1942,12 @@ export const App: React.FC = () => {
       <main className={`game-column ${isDualSpectator ? 'is-spectator-dual' : ''}`}>
         <header className="top-bar">
           <div className="top-bar-row">
-            <h1 className="brand-title">ASTROTUXA</h1>
+            <div className="brand-heading">
+              <h1 className="brand-title">ASTROTUXA</h1>
+              <span className="brand-version" title={`Versão ${__APP_VERSION__}`}>
+                {__APP_VERSION__}
+              </span>
+            </div>
             <div className="top-actions">
               <button
                 type="button"

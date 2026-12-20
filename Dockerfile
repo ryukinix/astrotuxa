@@ -11,6 +11,9 @@ COPY public ./public
 COPY shared ./shared
 COPY src ./src
 
+ARG APP_VERSION=""
+ENV APP_VERSION=${APP_VERSION}
+
 RUN npm run build
 
 # Stage 2: Minimal production runtime (HTTP static + WebSocket multiplayer server)

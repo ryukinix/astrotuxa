@@ -1,5 +1,5 @@
 DOCKER_IMG = astrotuxa
-APP_VERSION = $(shell git describe --tags 2> /dev/null || printf 0.0.0)+$(shell date +%Y%m%d)
+APP_VERSION = $(shell git describe --tags --long --always 2> /dev/null || printf 0.0.0)
 VERSION := latest
 PUBLIC_IMG = ryukinix/$(DOCKER_IMG):$(VERSION)
 PORT ?= 8764
