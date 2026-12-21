@@ -417,7 +417,7 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
 
   // Online Multiplayer state
   const [mpModalOpen, setMpModalOpen] = useState(false);
-  const [mpModalMode, setMpModalMode] = useState<MultiplayerMode>('coop');
+  const [mpModalMode, setMpModalMode] = useState<MultiplayerMode>('comp');
   const [compFormat, setCompFormat] = useState<CompFormat>('survival');
   const [isSpectator, setIsSpectator] = useState(false);
   const isSpectatorRef = useRef(false);
@@ -889,7 +889,7 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
     if (invite.mode) {
       setMpModalMode(invite.mode);
     } else {
-      setMpModalMode('coop');
+      setMpModalMode('comp');
     }
     if (!loadPlayerName()) {
       setPlayerName(pickRandomAstronomyName());

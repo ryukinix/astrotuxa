@@ -4,7 +4,7 @@ import { pickRandomAstronomyName } from '../game/astronomyNames';
 import { shareOrCopy } from '../game/native';
 import type { CpuDifficulty } from '../game/cpu';
 
-export type HubTab = 'coop' | 'comp' | 'cpu';
+export type HubTab = 'comp' | 'coop' | 'cpu';
 export type CpuModeType = 'vs-cpu' | 'autoplay';
 
 interface MultiplayerModalProps {
@@ -120,17 +120,17 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
           <div className="format-picker format-picker-3 hub-tabs" role="tablist">
             <button
               type="button"
-              className={`format-pill ${tab === 'coop' ? 'is-active' : ''}`}
-              onClick={() => setTab('coop')}
-            >
-              Colaborativo
-            </button>
-            <button
-              type="button"
               className={`format-pill ${tab === 'comp' ? 'is-active' : ''}`}
               onClick={() => setTab('comp')}
             >
               Competitivo
+            </button>
+            <button
+              type="button"
+              className={`format-pill ${tab === 'coop' ? 'is-active' : ''}`}
+              onClick={() => setTab('coop')}
+            >
+              Colaborativo
             </button>
             <button
               type="button"
