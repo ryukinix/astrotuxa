@@ -70,8 +70,9 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
   useEffect(() => {
     if (open) {
       setTab(initialTab ?? mode);
+      setJoinCode(initialJoinCode);
     }
-  }, [open, initialTab, mode]);
+  }, [open, initialTab, mode, initialJoinCode]);
 
   useEffect(() => {
     if (initialJoinCode) {
@@ -322,7 +323,19 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
             </button>
           </div>
         ) : (
-          <div className="mp-form">
+          <form
+            className="mp-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (connecting) return;
+              const trimmedCode = joinCode.trim().toUpperCase();
+              if (trimmedCode) {
+                onJoinRoom(trimmedCode);
+              } else {
+                onCreateRoom(activeOnlineMode, compFormat, roomHardMode);
+              }
+            }}
+          >
             <label className="field-label">
               Seu apelido
               <div className="name-input-row">
@@ -382,30 +395,8 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
               </button>
             </div>
 
-            {error && <div className="error-banner">{error}</div>}
-
-            <div className="mp-section">
-              <button
-                type="button"
-                className="primary-btn full-width"
-                disabled={connecting}
-                onClick={() => onCreateRoom(activeOnlineMode, compFormat, roomHardMode)}
-              >
-                {connecting ? 'Conectando...' : 'Criar sala online'}
-              </button>
-            </div>
-
-            <div className="divider">
-              <span>ou entrar em uma sala</span>
-            </div>
-
-            <form
-              className="join-row"
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (joinCode.trim()) onJoinRoom(joinCode.trim().toUpperCase());
-              }}
-            >
+            <label className="field-label">
+              Código da sala (opcional — vazio cria nova)
               <input
                 type="text"
                 className="text-input code-input"
@@ -414,14 +405,13 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
                 value={joinCode}
                 onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
               />
-              <button
-                type="submit"
-                className="secondary-btn"
-                disabled={connecting || joinCode.trim().length < 4}
-              >
-                Entrar
-              </button>
-            </form>
+            </label>
+
+            {error && <div className="error-banner">{error}</div>}
+
+            <button type="submit" className="primary-btn full-width" disabled={connecting}>
+              {connecting ? 'Conectando...' : 'Criar ou entrar sala'}
+            </button>
 
             {isCoop && (
               <>
@@ -437,7 +427,7 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
                 </button>
               </>
             )}
-          </div>
+          </form>
         )}
       </div>
     </div>
