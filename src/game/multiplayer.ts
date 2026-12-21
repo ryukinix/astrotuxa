@@ -23,6 +23,7 @@ export interface RemotePlayer {
   supernovas: number;
   moves: number;
   gameOver: boolean;
+  connected?: boolean;
   lastEvent: string | null;
   board?: BoardSnapshot | null;
 }
@@ -67,6 +68,7 @@ export type ServerMessage =
       compFormat?: CompFormat;
       hardMode?: boolean;
       slot: number;
+      reconnectToken?: string;
       players: RemotePlayer[];
     }
   | {
@@ -78,10 +80,48 @@ export type ServerMessage =
       seed?: number | null;
       endsAt?: number | null;
       slot: number;
+      reconnectToken?: string;
       players: RemotePlayer[];
       gameState: GameState | null;
       turnIndex: number;
       spectatorCount?: number;
+    }
+  | {
+      type: 'rejoin_ok';
+      code: string;
+      mode: MultiplayerMode;
+      compFormat?: CompFormat;
+      hardMode?: boolean;
+      seed?: number | null;
+      endsAt?: number | null;
+      slot: number;
+      started: boolean;
+      reconnectToken?: string;
+      players: RemotePlayer[];
+      gameState: GameState | null;
+      turnIndex: number;
+      spectatorCount?: number;
+    }
+  | {
+      type: 'rejoin_failed';
+      message: string;
+    }
+  | {
+      type: 'peer_disconnected';
+      slot: number;
+      name: string;
+      graceMs?: number;
+      players: RemotePlayer[];
+    }
+  | {
+      type: 'peer_reconnected';
+      slot: number;
+      name: string;
+      players: RemotePlayer[];
+    }
+  | {
+      type: 'pong';
+      ts?: number;
     }
   | {
       type: 'spectator_join';

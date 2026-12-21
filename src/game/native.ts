@@ -175,3 +175,33 @@ export function registerDeepLinkHandler(onUrl: (url: string) => void): () => voi
     }
   };
 }
+
+/**
+ * Listen for Android app returning to foreground via Capacitor App plugin.
+ * Safely no-ops on web browsers (which use `visibilitychange` / `pageshow`).
+ */
+export function registerAppResumeHandler(onResume: () => void): () => void {
+  if (!Capacitor.isNativePlatform()) return () => {};
+  let removed = false;
+  let handle: { remove: () => Promise<void> } | null = null;
+
+  void CapApp.addListener('appStateChange', ({ isActive }) => {
+    if (!removed && isActive) {
+      onResume();
+    }
+  }).then((listener) => {
+    if (removed) {
+      void listener.remove();
+    } else {
+      handle = listener;
+    }
+  });
+
+  return () => {
+    removed = true;
+    if (handle) {
+      void handle.remove();
+      handle = null;
+    }
+  };
+}

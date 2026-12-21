@@ -92,6 +92,7 @@ import { getStarSystemForSupernovas } from './game/starSystems';
 import {
   parseInviteUrl,
   registerAndroidBackHandler,
+  registerAppResumeHandler,
   registerDeepLinkHandler,
   shareOrCopy,
   triggerHaptic,
@@ -431,6 +432,7 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
   );
   const [initialJoinCode, setInitialJoinCode] = useState('');
   const [connecting, setConnecting] = useState(false);
+  const [reconnecting, setReconnecting] = useState(false);
   const [waitingForPeer, setWaitingForPeer] = useState(false);
   const [roomCode, setRoomCode] = useState<string | null>(null);
   const [mySlot, setMySlot] = useState<number>(0);
@@ -440,6 +442,23 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
   const [peerNotice, setPeerNotice] = useState<string | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
+  const mpSessionRef = useRef<{
+    code: string;
+    token: string | null;
+    mode: MultiplayerMode;
+    isSpectator: boolean;
+    name: string;
+  } | null>(null);
+  const intentionalCloseRef = useRef(false);
+  const reconnectTimerRef = useRef<number | null>(null);
+  const reconnectAttemptRef = useRef(0);
+  const pingTimeoutRef = useRef<number | null>(null);
+  const gameStateRef = useRef(gameState);
+  gameStateRef.current = gameState;
+  const activeModeRef = useRef(activeMode);
+  activeModeRef.current = activeMode;
+  const playerNameRef = useRef(playerName);
+  playerNameRef.current = playerName;
   const rngRef = useRef<() => number>(Math.random);
   const cpuRngRef = useRef<() => number>(Math.random);
   const fxTimerRef = useRef<number | null>(null);
@@ -621,43 +640,73 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
     [],
   );
 
+  const clearReconnectTimers = useCallback(() => {
+    if (reconnectTimerRef.current !== null) {
+      window.clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
+    if (pingTimeoutRef.current !== null) {
+      window.clearTimeout(pingTimeoutRef.current);
+      pingTimeoutRef.current = null;
+    }
+  }, []);
+
   const closeSocket = useCallback(() => {
+    intentionalCloseRef.current = true;
+    mpSessionRef.current = null;
+    reconnectAttemptRef.current = 0;
+    clearReconnectTimers();
     if (adventureEndTimerRef.current !== null) {
       window.clearTimeout(adventureEndTimerRef.current);
       adventureEndTimerRef.current = null;
     }
     if (wsRef.current) {
+      const oldWs = wsRef.current;
+      wsRef.current = null;
+      oldWs.onopen = null;
+      oldWs.onclose = null;
+      oldWs.onerror = null;
+      oldWs.onmessage = null;
       try {
-        if (wsRef.current.readyState === WebSocket.OPEN) {
-          wsRef.current.send(JSON.stringify({ type: 'leave_room' }));
+        if (oldWs.readyState === WebSocket.OPEN) {
+          oldWs.send(JSON.stringify({ type: 'leave_room' }));
         }
-        wsRef.current.close();
+        oldWs.close();
       } catch {
         // Ignore close errors
       }
-      wsRef.current = null;
     }
     setRoomCode(null);
     setWaitingForPeer(false);
     setConnecting(false);
+    setReconnecting(false);
     setRemotePlayers([]);
     setPeerNotice(null);
     setIsSpectator(false);
     setSpectatorCount(0);
     setPeekingOpponent(false);
-  }, []);
+  }, [clearReconnectTimers]);
+
+  const scheduleReconnectRef = useRef<() => void>(() => {});
 
   const ensureSocket = useCallback(
     (onOpenSend: () => void) => {
       setMpError(null);
+      intentionalCloseRef.current = false;
       if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
         onOpenSend();
         return;
       }
 
       if (wsRef.current) {
+        const oldWs = wsRef.current;
+        wsRef.current = null;
+        oldWs.onopen = null;
+        oldWs.onclose = null;
+        oldWs.onerror = null;
+        oldWs.onmessage = null;
         try {
-          wsRef.current.close();
+          oldWs.close();
         } catch {
           // Ignore
         }
@@ -668,24 +717,65 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
       wsRef.current = ws;
 
       ws.onopen = () => {
+        if (wsRef.current !== ws) return;
         setConnecting(false);
         onOpenSend();
       };
 
       ws.onerror = () => {
+        if (wsRef.current !== ws) return;
         setConnecting(false);
-        setMpError('Não foi possível conectar ao servidor multiplayer.');
+        if (!mpSessionRef.current) {
+          setMpError('Não foi possível conectar ao servidor multiplayer.');
+        }
       };
 
       ws.onclose = () => {
+        if (wsRef.current !== ws) return;
+        wsRef.current = null;
         setConnecting(false);
+        if (pingTimeoutRef.current !== null) {
+          window.clearTimeout(pingTimeoutRef.current);
+          pingTimeoutRef.current = null;
+        }
+        if (!intentionalCloseRef.current && mpSessionRef.current) {
+          scheduleReconnectRef.current();
+        }
       };
 
       ws.onmessage = (event) => {
+        if (wsRef.current !== ws) return;
         let msg: ServerMessage;
         try {
           msg = JSON.parse(String(event.data));
         } catch {
+          return;
+        }
+
+        if (msg.type === 'pong') {
+          if (pingTimeoutRef.current !== null) {
+            window.clearTimeout(pingTimeoutRef.current);
+            pingTimeoutRef.current = null;
+          }
+          // Resync local competitive score & board upon confirming a live socket after resume.
+          if (
+            activeModeRef.current === 'comp-online' &&
+            !isSpectatorRef.current &&
+            ws.readyState === WebSocket.OPEN
+          ) {
+            const gs = gameStateRef.current;
+            ws.send(
+              JSON.stringify({
+                type: 'comp_progress',
+                score: gs.score,
+                supernovas: gs.supernovas,
+                moves: gs.moves,
+                gameOver: gs.gameOver,
+                lastEvent: null,
+                board: serializeBoard(gs.board),
+              }),
+            );
+          }
           return;
         }
 
@@ -695,6 +785,15 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
         }
 
         if (msg.type === 'room_created') {
+          mpSessionRef.current = {
+            code: msg.code,
+            token: msg.reconnectToken ?? null,
+            mode: msg.mode,
+            isSpectator: false,
+            name: playerNameRef.current,
+          };
+          reconnectAttemptRef.current = 0;
+          setReconnecting(false);
           setRoomCode(msg.code);
           setMySlot(msg.slot);
           setRemotePlayers(msg.players);
@@ -704,6 +803,15 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
         }
 
         if (msg.type === 'game_start') {
+          mpSessionRef.current = {
+            code: msg.code,
+            token: msg.reconnectToken ?? mpSessionRef.current?.token ?? null,
+            mode: msg.mode,
+            isSpectator: false,
+            name: playerNameRef.current,
+          };
+          reconnectAttemptRef.current = 0;
+          setReconnecting(false);
           setRoomCode(msg.code);
           setMySlot(msg.slot);
           setRemotePlayers(msg.players);
@@ -755,7 +863,87 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
           return;
         }
 
+        if (msg.type === 'rejoin_ok') {
+          mpSessionRef.current = {
+            code: msg.code,
+            token: msg.reconnectToken ?? mpSessionRef.current?.token ?? null,
+            mode: msg.mode,
+            isSpectator: false,
+            name: playerNameRef.current,
+          };
+          reconnectAttemptRef.current = 0;
+          setReconnecting(false);
+          setRoomCode(msg.code);
+          setMySlot(msg.slot);
+          setRemotePlayers(msg.players);
+          setIsSpectator(false);
+          setSpectatorCount(msg.spectatorCount ?? 0);
+          setWaitingForPeer(!msg.started);
+          setMpError(null);
+          setPeerNotice(null);
+
+          if (msg.mode === 'coop') {
+            if (msg.started && msg.gameState) {
+              setMpModalOpen(false);
+              setActiveMode('coop-online');
+              setGameState(msg.gameState);
+              setOnlineTurn(msg.turnIndex);
+            }
+          } else {
+            setCompFormat(msg.compFormat === 'blitz' ? 'blitz' : 'survival');
+            setCompEndsAt(msg.endsAt ?? null);
+            setCompSecondsLeft(
+              msg.endsAt ? Math.max(0, Math.ceil((msg.endsAt - Date.now()) / 1000)) : null,
+            );
+            if (msg.started) {
+              setMpModalOpen(false);
+              if (activeModeRef.current !== 'comp-online') {
+                const seeded = msg.seed ? createSeededRng(msg.seed) : Math.random;
+                rngRef.current = seeded;
+                setActiveMode('comp-online');
+                setGameState(createInitialState(seeded, { hardMode: Boolean(msg.hardMode) }));
+              }
+            }
+          }
+          return;
+        }
+
+        if (msg.type === 'rejoin_failed') {
+          mpSessionRef.current = null;
+          clearReconnectTimers();
+          setReconnecting(false);
+          if (
+            activeModeRef.current === 'comp-online' ||
+            activeModeRef.current === 'coop-online'
+          ) {
+            setPeerNotice(msg.message || 'Conexão com a sala perdida.');
+          } else {
+            setWaitingForPeer(false);
+            setMpError(msg.message || 'Conexão com a sala perdida.');
+          }
+          return;
+        }
+
+        if (msg.type === 'peer_disconnected') {
+          setRemotePlayers(msg.players);
+          return;
+        }
+
+        if (msg.type === 'peer_reconnected') {
+          setRemotePlayers(msg.players);
+          return;
+        }
+
         if (msg.type === 'spectator_join') {
+          mpSessionRef.current = {
+            code: msg.code,
+            token: null,
+            mode: msg.mode,
+            isSpectator: true,
+            name: playerNameRef.current,
+          };
+          reconnectAttemptRef.current = 0;
+          setReconnecting(false);
           setRoomCode(msg.code);
           setMySlot(-1);
           setRemotePlayers(msg.players);
@@ -872,13 +1060,140 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
         }
 
         if (msg.type === 'peer_left') {
+          mpSessionRef.current = null;
+          clearReconnectTimers();
+          setReconnecting(false);
           setRemotePlayers(msg.players);
           setPeerNotice(`${msg.name} saiu da sala.`);
         }
       };
     },
-    [triggerFx, updateBestIfNeeded],
+    [clearReconnectTimers, triggerFx, updateBestIfNeeded],
   );
+
+  const attemptReconnect = useCallback(() => {
+    const session = mpSessionRef.current;
+    if (!session || intentionalCloseRef.current) return;
+    setReconnecting(true);
+    ensureSocket(() => {
+      const ws = wsRef.current;
+      const latest = mpSessionRef.current;
+      if (!ws || ws.readyState !== WebSocket.OPEN || !latest) return;
+      if (latest.isSpectator) {
+        ws.send(
+          JSON.stringify({
+            type: 'join_room',
+            code: latest.code,
+            name: latest.name,
+          }),
+        );
+        return;
+      }
+      if (!latest.token) return;
+      const gs = gameStateRef.current;
+      const progress =
+        latest.mode === 'comp' && activeModeRef.current === 'comp-online'
+          ? {
+              score: gs.score,
+              supernovas: gs.supernovas,
+              moves: gs.moves,
+              gameOver: gs.gameOver,
+              lastEvent: null,
+              board: serializeBoard(gs.board),
+            }
+          : undefined;
+      ws.send(
+        JSON.stringify({
+          type: 'rejoin_room',
+          code: latest.code,
+          token: latest.token,
+          progress,
+        }),
+      );
+    });
+  }, [ensureSocket]);
+
+  const scheduleReconnect = useCallback(() => {
+    if (!mpSessionRef.current || intentionalCloseRef.current) return;
+    if (reconnectTimerRef.current !== null) return;
+    setReconnecting(true);
+    const delay = Math.min(5000, 500 * Math.pow(2, Math.min(reconnectAttemptRef.current, 4)));
+    reconnectAttemptRef.current += 1;
+    reconnectTimerRef.current = window.setTimeout(() => {
+      reconnectTimerRef.current = null;
+      attemptReconnect();
+    }, delay);
+  }, [attemptReconnect]);
+
+  scheduleReconnectRef.current = scheduleReconnect;
+
+  // Automatically verify or reconnect the multiplayer WebSocket when the user
+  // returns from minimizing the app/tab or regaining network connectivity.
+  useEffect(() => {
+    const verifyOrReconnect = () => {
+      if (!mpSessionRef.current || intentionalCloseRef.current) return;
+      const ws = wsRef.current;
+      if (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) {
+        reconnectAttemptRef.current = 0;
+        clearReconnectTimers();
+        attemptReconnect();
+        return;
+      }
+      if (ws.readyState === WebSocket.CONNECTING) {
+        return;
+      }
+      // Socket claims to be OPEN, but mobile OSes often leave half-open zombie
+      // sockets after backgrounding. Probe with a short ping/pong timeout.
+      if (pingTimeoutRef.current !== null) {
+        window.clearTimeout(pingTimeoutRef.current);
+      }
+      try {
+        ws.send(JSON.stringify({ type: 'ping' }));
+      } catch {
+        reconnectAttemptRef.current = 0;
+        clearReconnectTimers();
+        attemptReconnect();
+        return;
+      }
+      pingTimeoutRef.current = window.setTimeout(() => {
+        pingTimeoutRef.current = null;
+        if (!mpSessionRef.current || intentionalCloseRef.current) return;
+        const stale = wsRef.current;
+        if (stale) {
+          wsRef.current = null;
+          stale.onopen = null;
+          stale.onclose = null;
+          stale.onerror = null;
+          stale.onmessage = null;
+          try {
+            stale.close();
+          } catch {
+            // Ignore
+          }
+        }
+        reconnectAttemptRef.current = 0;
+        attemptReconnect();
+      }, 2500);
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        verifyOrReconnect();
+      }
+    };
+
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('online', verifyOrReconnect);
+    window.addEventListener('pageshow', verifyOrReconnect);
+    const removeNativeResume = registerAppResumeHandler(verifyOrReconnect);
+
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('online', verifyOrReconnect);
+      window.removeEventListener('pageshow', verifyOrReconnect);
+      removeNativeResume();
+    };
+  }, [attemptReconnect, clearReconnectTimers]);
 
   // Check URL invite params on first load (web) and incoming native deep links (Android App Links):
   // open the focused invite-join prompt asking only for the player's name and wait.
@@ -2510,15 +2825,17 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
           <section className="status-strip coop-strip" aria-live="polite">
             <div className={`turn-chip ${isMyCoopTurn ? 'is-turn' : ''}`}>
               <span className="dot dot-p1" />
-              {isMyCoopTurn
-                ? `Sua vez (${myPlayer?.name || 'Você'})`
-                : `Vez de ${currentOnlinePlayer?.name || 'Oponente'}`}
+              {opponent?.connected === false
+                ? `⏳ ${opponent.name} reconectando...`
+                : isMyCoopTurn
+                  ? `Sua vez (${myPlayer?.name || 'Você'})`
+                  : `Vez de ${currentOnlinePlayer?.name || 'Oponente'}`}
             </div>
             {roomCode && (
               <span className="room-pill">
-                Sala {roomCode}
-                {gameState.hardMode ? ' 🔥' : ''}
-                {spectatorCount > 0 ? ` • 👁 ${spectatorCount}` : ''}
+                {reconnecting ? '🔄 Reconectando...' : `Sala ${roomCode}`}
+                {!reconnecting && gameState.hardMode ? ' 🔥' : ''}
+                {!reconnecting && spectatorCount > 0 ? ` • 👁 ${spectatorCount}` : ''}
               </span>
             )}
           </section>
@@ -2573,8 +2890,8 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
               )}
               {roomCode && (
                 <span className="comp-room">
-                  Sala {roomCode}
-                  {spectatorCount > 0 ? ` • 👁 ${spectatorCount}` : ''}
+                  {reconnecting ? '🔄 Reconectando...' : `Sala ${roomCode}`}
+                  {!reconnecting && spectatorCount > 0 ? ` • 👁 ${spectatorCount}` : ''}
                 </span>
               )}
               {activeMode === 'vs-cpu' && (
@@ -2608,8 +2925,12 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
                 )}
               </div>
               <span className="comp-score">{activeOpponent.score}</span>
-              {activeOpponent.lastEvent && (
-                <span className="comp-event">{activeOpponent.lastEvent}</span>
+              {activeOpponent.connected === false ? (
+                <span className="comp-event">⏳ Reconectando...</span>
+              ) : (
+                activeOpponent.lastEvent && (
+                  <span className="comp-event">{activeOpponent.lastEvent}</span>
+                )
               )}
             </div>
           </section>
