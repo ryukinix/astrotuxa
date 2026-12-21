@@ -26,6 +26,9 @@ export default defineConfig({
     strictPort: true,
     allowedHosts: true,
     proxy: {
+      '/api': {
+        target: 'http://127.0.0.1:8764',
+      },
       '/ws': {
         target: 'ws://127.0.0.1:8764',
         ws: true,

@@ -96,6 +96,14 @@ import {
   shareOrCopy,
   triggerHaptic,
 } from './game/native';
+import {
+  createRunId,
+  detectPlatform,
+  getOrCreateClientId,
+  sendTelemetryEvent,
+  type StatsMode,
+  type StatsOutcome,
+} from './game/telemetry';
 import { BoardView, type CursorPos } from './components/BoardView';
 import { TileView } from './components/TileView';
 import { MultiplayerModal, type CpuModeType } from './components/MultiplayerModal';
@@ -174,9 +182,175 @@ function CursorPiecePreview({ piece, compact = false }: { piece: CursorPiece; co
   );
 }
 
-export const App: React.FC = () => {
+interface AppProps {
+  onOpenStats?: () => void;
+}
+
+interface ActiveRunTracker {
+  runId: string;
+  mode: StatsMode;
+  stageId?: string;
+  started: boolean;
+  ended: boolean;
+  startedAtMs: number;
+  moves: number;
+  score: number;
+  supernovas: number;
+  hypernovas: number;
+  constellations: number;
+  maxCombo: number;
+}
+
+function resolveStatsMode(mode: ActiveMode, useHardMode: boolean): StatsMode {
+  if (mode === 'solo' && useHardMode) return 'solo-hard';
+  return mode;
+}
+
+export const App: React.FC<AppProps> = ({ onOpenStats }) => {
   const [activeMode, setActiveMode] = useState<ActiveMode>('solo');
   const [gameState, setGameState] = useState<GameState>(() => createInitialState());
+  const telemetryClientIdRef = useRef<string>(getOrCreateClientId());
+  const telemetryPlatformRef = useRef(detectPlatform());
+  const seenModesSessionRef = useRef<Set<StatsMode>>(new Set());
+  const activeRunRef = useRef<ActiveRunTracker | null>({
+    runId: createRunId(),
+    mode: 'solo',
+    started: false,
+    ended: false,
+    startedAtMs: Date.now(),
+    moves: 0,
+    score: 0,
+    supernovas: 0,
+    hypernovas: 0,
+    constellations: 0,
+    maxCombo: 0,
+  });
+
+  const finishActiveRun = useCallback(
+    (
+      outcome: StatsOutcome,
+      overrides?: Partial<Pick<ActiveRunTracker, 'moves' | 'score' | 'supernovas'>>,
+      useBeacon = false,
+    ) => {
+      const run = activeRunRef.current;
+      if (!run || !run.started || run.ended) return;
+      run.ended = true;
+      const durationSec = Math.max(0, Math.round((Date.now() - run.startedAtMs) / 1000));
+      sendTelemetryEvent(
+        {
+          type: 'game_end',
+          runId: run.runId,
+          clientId: telemetryClientIdRef.current,
+          mode: run.mode,
+          platform: telemetryPlatformRef.current,
+          outcome,
+          moves: overrides?.moves ?? run.moves,
+          score: overrides?.score ?? run.score,
+          supernovas: overrides?.supernovas ?? run.supernovas,
+          hypernovas: run.hypernovas,
+          constellations: run.constellations,
+          maxCombo: run.maxCombo,
+          durationSec,
+          stageId: run.stageId,
+        },
+        useBeacon,
+      );
+    },
+    [],
+  );
+
+  const beginPendingRun = useCallback(
+    (mode: StatsMode, stageId?: string) => {
+      finishActiveRun('abandoned');
+      activeRunRef.current = {
+        runId: createRunId(),
+        mode,
+        stageId,
+        started: false,
+        ended: false,
+        startedAtMs: Date.now(),
+        moves: 0,
+        score: 0,
+        supernovas: 0,
+        hypernovas: 0,
+        constellations: 0,
+        maxCombo: 0,
+      };
+    },
+    [finishActiveRun],
+  );
+
+  const recordMoveInActiveRun = useCallback(
+    (params: {
+      mode: StatsMode;
+      stageId?: string;
+      moves: number;
+      score: number;
+      supernovas: number;
+      hypernovasAdded: number;
+      constellationsAdded: number;
+      chainCount: number;
+    }) => {
+      let run = activeRunRef.current;
+      if (
+        !run ||
+        run.ended ||
+        run.mode !== params.mode ||
+        (run.stageId ?? undefined) !== (params.stageId ?? undefined)
+      ) {
+        run = {
+          runId: createRunId(),
+          mode: params.mode,
+          stageId: params.stageId,
+          started: false,
+          ended: false,
+          startedAtMs: Date.now(),
+          moves: 0,
+          score: 0,
+          supernovas: 0,
+          hypernovas: 0,
+          constellations: 0,
+          maxCombo: 0,
+        };
+        activeRunRef.current = run;
+      }
+
+      if (!run.started) {
+        run.started = true;
+        run.startedAtMs = Date.now();
+        const isReplay = seenModesSessionRef.current.has(run.mode);
+        seenModesSessionRef.current.add(run.mode);
+        sendTelemetryEvent({
+          type: 'game_start',
+          runId: run.runId,
+          clientId: telemetryClientIdRef.current,
+          mode: run.mode,
+          platform: telemetryPlatformRef.current,
+          stageId: run.stageId,
+          isReplay,
+        });
+      }
+
+      run.moves = Math.max(run.moves, params.moves);
+      run.score = Math.max(run.score, params.score);
+      run.supernovas = Math.max(run.supernovas, params.supernovas);
+      run.hypernovas += params.hypernovasAdded;
+      run.constellations += params.constellationsAdded;
+      run.maxCombo = Math.max(run.maxCombo, params.chainCount);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    const onPageHide = () => {
+      finishActiveRun('abandoned', undefined, true);
+    };
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      window.removeEventListener('pagehide', onPageHide);
+      finishActiveRun('abandoned', undefined, true);
+    };
+  }, [finishActiveRun]);
   const [cursorPos, setCursorPos] = useState<CursorPos | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const dragFloatingRef = useRef<HTMLDivElement | null>(null);
@@ -246,6 +420,8 @@ export const App: React.FC = () => {
   const [mpModalMode, setMpModalMode] = useState<MultiplayerMode>('coop');
   const [compFormat, setCompFormat] = useState<CompFormat>('survival');
   const [isSpectator, setIsSpectator] = useState(false);
+  const isSpectatorRef = useRef(false);
+  isSpectatorRef.current = isSpectator;
   const [spectatorCount, setSpectatorCount] = useState(0);
   const [peekingOpponent, setPeekingOpponent] = useState(false);
   const [compEndsAt, setCompEndsAt] = useState<number | null>(null);
@@ -543,6 +719,7 @@ export const App: React.FC = () => {
           setFx(EMPTY_FX);
 
           if (msg.mode === 'coop' && msg.gameState) {
+            beginPendingRun('coop-online');
             rngRef.current = Math.random;
             setCompEndsAt(null);
             setCompSecondsLeft(null);
@@ -550,6 +727,7 @@ export const App: React.FC = () => {
             setGameState(msg.gameState);
             setOnlineTurn(msg.turnIndex);
           } else {
+            beginPendingRun('comp-online');
             const seeded = msg.seed ? createSeededRng(msg.seed) : Math.random;
             rngRef.current = seeded;
             setCompFormat(msg.compFormat === 'blitz' ? 'blitz' : 'survival');
@@ -619,6 +797,27 @@ export const App: React.FC = () => {
           updateBestIfNeeded(msg.gameState.score);
           const lm = msg.lastMove;
           if (lm) {
+            const hyperAdded = Array.isArray(lm.explosions)
+              ? lm.explosions.filter((e) => e.isHypernova).length
+              : 0;
+            if (!isSpectatorRef.current) {
+              recordMoveInActiveRun({
+                mode: 'coop-online',
+                moves: msg.gameState.moves,
+                score: msg.gameState.score,
+                supernovas: msg.gameState.supernovas,
+                hypernovasAdded: hyperAdded,
+                constellationsAdded: 0,
+                chainCount: lm.chainCount ?? 0,
+              });
+              if (msg.gameState.gameOver) {
+                finishActiveRun('completed', {
+                  moves: msg.gameState.moves,
+                  score: msg.gameState.score,
+                  supernovas: msg.gameState.supernovas,
+                });
+              }
+            }
             triggerFx(
               lm.mergedCells,
               lm.mergingTiles ?? [],
@@ -917,6 +1116,74 @@ export const App: React.FC = () => {
         Boolean(finalState.hardMode),
       );
 
+      {
+        const statsMode = resolveStatsMode(activeMode, Boolean(finalState.hardMode));
+        const hyperAdded = result.explosions.filter((e) => e.isHypernova).length;
+        const stageId = activeMode === 'adventure' ? activeStage?.id : undefined;
+        recordMoveInActiveRun({
+          mode: statsMode,
+          stageId,
+          moves: finalState.moves,
+          score: finalState.score,
+          supernovas: finalState.supernovas,
+          hypernovasAdded: hyperAdded,
+          constellationsAdded: result.constellations.length,
+          chainCount: result.chainCount,
+        });
+
+        if (activeMode === 'adventure' && activeStage) {
+          const advEvalNow = evaluateStageObjective(
+            activeStage.objective,
+            finalState,
+            updateAdventureMetrics(adventureMetrics, {
+              constellations: result.constellations,
+              starsCreated: result.starsCreated,
+              mergedCells: result.mergedCells,
+            }),
+          );
+          if (advEvalNow.completed) {
+            finishActiveRun('won', {
+              moves: finalState.moves,
+              score: finalState.score,
+              supernovas: finalState.supernovas,
+            });
+          } else if (
+            finalState.gameOver ||
+            (activeStage.maxMoves !== null && finalState.moves >= activeStage.maxMoves)
+          ) {
+            finishActiveRun('lost', {
+              moves: finalState.moves,
+              score: finalState.score,
+              supernovas: finalState.supernovas,
+            });
+          }
+        } else if (activeMode === 'puzzle' && activePuzzle) {
+          if (activePuzzle.checkWin(result.state, result)) {
+            finishActiveRun('won', {
+              moves: finalState.moves,
+              score: finalState.score,
+              supernovas: finalState.supernovas,
+            });
+          } else if (result.state.moves >= activePuzzle.maxMoves) {
+            finishActiveRun('lost', {
+              moves: finalState.moves,
+              score: finalState.score,
+              supernovas: finalState.supernovas,
+            });
+          }
+        } else if (finalState.gameOver) {
+          let outcome: StatsOutcome = 'completed';
+          if (activeMode === 'vs-cpu' && cpuOpponentState?.gameOver) {
+            outcome = finalState.score >= cpuOpponentState.score ? 'won' : 'lost';
+          }
+          finishActiveRun(outcome, {
+            moves: finalState.moves,
+            score: finalState.score,
+            supernovas: finalState.supernovas,
+          });
+        }
+      }
+
       if (activeMode !== 'puzzle') {
         const hasCross = result.constellations.some((c) => c.multiplier >= 2);
         setProfileStats(
@@ -1200,6 +1467,11 @@ export const App: React.FC = () => {
               }),
             );
           }
+          finishActiveRun('completed', {
+            moves: prev.moves,
+            score: prev.score,
+            supernovas: prev.supernovas,
+          });
           return { ...prev, gameOver: true };
         });
         if (activeMode === 'vs-cpu') {
@@ -1323,6 +1595,7 @@ export const App: React.FC = () => {
 
   const startSoloWithHardMode = (useHard: boolean) => {
     closeSocket();
+    beginPendingRun(useHard ? 'solo-hard' : 'solo');
     rngRef.current = Math.random;
     setCompEndsAt(null);
     setCompSecondsLeft(null);
@@ -1347,6 +1620,7 @@ export const App: React.FC = () => {
 
   const startDaily = () => {
     closeSocket();
+    beginPendingRun('daily');
     const seeded = createSeededRng(dailyInfo.seed);
     rngRef.current = seeded;
     setCompEndsAt(null);
@@ -1412,6 +1686,7 @@ export const App: React.FC = () => {
     setFx(EMPTY_FX);
 
     if (config.mode === 'autoplay') {
+      beginPendingRun('autoplay');
       rngRef.current = Math.random;
       setCompEndsAt(null);
       setCompSecondsLeft(null);
@@ -1420,6 +1695,7 @@ export const App: React.FC = () => {
       setActiveMode('autoplay');
       setGameState(createInitialState(Math.random, { hardMode: config.hardMode }));
     } else {
+      beginPendingRun('vs-cpu');
       const seed = Math.floor(Math.random() * 2147483647) + 1;
       const pRng = createSeededRng(seed);
       const cRng = createSeededRng(seed);
@@ -1437,6 +1713,7 @@ export const App: React.FC = () => {
 
   const startAdventureStage = (stage: AdventureStage) => {
     closeSocket();
+    beginPendingRun('adventure', stage.id);
     if (adventureEndTimerRef.current !== null) {
       window.clearTimeout(adventureEndTimerRef.current);
       adventureEndTimerRef.current = null;
@@ -1460,6 +1737,7 @@ export const App: React.FC = () => {
 
   const startPuzzle = (puzzle: CuratedPuzzle) => {
     closeSocket();
+    beginPendingRun('puzzle');
     rngRef.current = Math.random;
     setCompEndsAt(null);
     setCompSecondsLeft(null);
@@ -1508,6 +1786,7 @@ export const App: React.FC = () => {
 
   const handleStartLocalCoop = () => {
     closeSocket();
+    beginPendingRun('coop-local');
     setMpModalOpen(false);
     setActiveMode('coop-local');
     setLocalTurn(0);
@@ -1553,6 +1832,7 @@ export const App: React.FC = () => {
       return;
     }
 
+    beginPendingRun(resolveStatsMode(activeMode, activeMode === 'solo' ? hardMode : false));
     rngRef.current = Math.random;
     setShareCopied(false);
     setGameState(
@@ -2645,6 +2925,7 @@ export const App: React.FC = () => {
         puzzlesSolvedCount={solvedPuzzleIds.length}
         totalPuzzlesCount={CURATED_PUZZLES.length}
         stats={profileStats}
+        onOpenStats={onOpenStats}
         onClose={() => setProfileModalOpen(false)}
       />
 

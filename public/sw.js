@@ -1,4 +1,4 @@
-const CACHE_NAME = 'astrotuxa-v1';
+const CACHE_NAME = 'astrotuxa-v2';
 const PRECACHE_URLS = [
   '/',
   '/index.html',
@@ -36,7 +36,13 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
-  if (url.pathname.startsWith('/ws') || url.pathname === '/health') return;
+  if (
+    url.pathname.startsWith('/ws') ||
+    url.pathname.startsWith('/api/') ||
+    url.pathname === '/health'
+  ) {
+    return;
+  }
 
   // Network-first for HTML navigations so deployments update promptly,
   // with offline fallback to cached app shell.

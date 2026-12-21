@@ -9,6 +9,7 @@ import {
   placeTile,
   swapHoldPiece,
 } from '../shared/engine.mjs';
+import { createStatsStore } from './stats.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -38,6 +39,10 @@ const rooms = new Map();
 
 const DAILY_LEADERBOARD_FILE =
   process.env.DAILY_DATA_FILE || path.join(os.tmpdir(), 'astrotuxa-daily-leaderboard.json');
+const STATS_DATA_FILE =
+  process.env.STATS_DATA_FILE ||
+  path.join(path.dirname(DAILY_LEADERBOARD_FILE), 'usage-stats.json');
+const statsStore = createStatsStore(STATS_DATA_FILE);
 const MAX_DAILY_ENTRIES = 10;
 const MAX_DAILY_DAYS = 30;
 const DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -152,6 +157,61 @@ function handleDailyApi(req, res, dateKey) {
         sendJson(res, 200, { dateKey, entries: dailyLeaderboards[dateKey] }, true);
       } catch {
         sendJson(res, 400, { error: 'Invalid JSON payload.' }, true);
+      }
+    });
+    return;
+  }
+
+  sendJson(res, 405, { error: 'Method not allowed.' }, true);
+}
+
+function getLiveMetrics() {
+  let activePlayers = 0;
+  let activeSpectators = 0;
+  for (const room of rooms.values()) {
+    activePlayers += Array.isArray(room.players) ? room.players.length : 0;
+    activeSpectators += Array.isArray(room.spectators) ? room.spectators.length : 0;
+  }
+  return {
+    activeRooms: rooms.size,
+    activePlayers,
+    activeSpectators,
+  };
+}
+
+function handleStatsApi(req, res, pathname) {
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204, {
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type',
+    });
+    res.end();
+    return;
+  }
+
+  if (pathname === '/api/stats' && req.method === 'GET') {
+    sendJson(res, 200, statsStore.getSummary(getLiveMetrics()), true);
+    return;
+  }
+
+  if (pathname === '/api/stats/event' && req.method === 'POST') {
+    let body = '';
+    req.on('data', (chunk) => {
+      body += chunk;
+      if (body.length > 4096) req.destroy();
+    });
+    req.on('end', () => {
+      try {
+        const parsed = JSON.parse(body || '{}');
+        const outcome = statsStore.recordEvent(parsed);
+        if (!outcome.accepted) {
+          sendJson(res, 400, { ok: false, error: outcome.reason || 'Invalid event.' }, true);
+          return;
+        }
+        sendJson(res, 202, { ok: true }, true);
+      } catch {
+        sendJson(res, 400, { ok: false, error: 'Invalid JSON payload.' }, true);
       }
     });
     return;
@@ -306,6 +366,11 @@ function handleStatic(req, res) {
   if (urlObj.pathname === '/health') {
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify({ ok: true, rooms: rooms.size }));
+    return;
+  }
+
+  if (urlObj.pathname === '/api/stats' || urlObj.pathname === '/api/stats/event') {
+    handleStatsApi(req, res, urlObj.pathname);
     return;
   }
 
@@ -676,3 +741,11 @@ wss.on('connection', (ws) => {
 server.listen(PORT, HOST, () => {
   console.log(`AstroTuxa server listening on http://${HOST}:${PORT}`);
 });
+
+function handleShutdown() {
+  statsStore.flush();
+  process.exit(0);
+}
+
+process.on('SIGINT', handleShutdown);
+process.on('SIGTERM', handleShutdown);

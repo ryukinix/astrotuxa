@@ -11,6 +11,7 @@ interface ProfileModalProps {
   puzzlesSolvedCount: number;
   totalPuzzlesCount: number;
   stats: ProfileStats;
+  onOpenStats?: () => void;
   onClose: () => void;
 }
 
@@ -30,6 +31,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   puzzlesSolvedCount,
   totalPuzzlesCount,
   stats,
+  onOpenStats,
   onClose,
 }) => {
   const [tab, setTab] = useState<'overview' | 'history'>('overview');
@@ -195,6 +197,21 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                 ))}
               </ul>
             )}
+          </div>
+        )}
+
+        {onOpenStats && (
+          <div className="profile-global-stats-footer">
+            <button
+              type="button"
+              className="ghost-btn profile-global-stats-btn"
+              onClick={() => {
+                onClose();
+                onOpenStats();
+              }}
+            >
+              📊 Estatísticas Globais
+            </button>
           </div>
         )}
       </div>

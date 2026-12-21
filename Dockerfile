@@ -24,6 +24,7 @@ WORKDIR /app
 ENV NODE_ENV=production
 ENV PORT=8764
 ENV DAILY_DATA_FILE=/app/data/daily-leaderboard.json
+ENV STATS_DATA_FILE=/app/data/usage-stats.json
 
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
