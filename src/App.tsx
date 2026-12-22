@@ -16,6 +16,7 @@ import {
   type ConstellationEvent,
   type CursorPiece,
   type GameState,
+  type GravityDirection,
   type MergingTile,
   type PlacedCell,
   type SupernovaEvent,
@@ -71,6 +72,7 @@ import {
   createDailyInitialState,
   getDailyChallengeInfo,
   getDailyModifierTags,
+  getNextDailyGravityInfo,
   loadDailyBest,
   loadDailyHistory,
   recordDailyHistoryEntry,
@@ -2779,6 +2781,22 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
     activeMode === 'adventure' && activeStage
       ? evaluateStageObjective(activeStage.objective, gameState, adventureMetrics)
       : null;
+  const imminentGravityDirection: GravityDirection | null = (() => {
+    if (gameState.gameOver || isSpectator) return null;
+    if (activeMode === 'daily') {
+      const nextGrav = getNextDailyGravityInfo(dailyInfo.phenomenon.modifiers, gameState.moves);
+      return nextGrav && nextGrav.movesUntil === 1 ? nextGrav.direction : null;
+    }
+    if (activeMode === 'adventure' && activeStage && adventureStatus === 'playing') {
+      const interval = activeStage.modifiers.gravityInterval;
+      if (interval && interval > 0) {
+        const rem = gameState.moves % interval;
+        const movesUntil = rem === 0 ? interval : interval - rem;
+        if (movesUntil === 1) return 'down';
+      }
+    }
+    return null;
+  })();
   const isMultiplayerTabActive =
     activeMode === 'coop-local' ||
     activeMode === 'coop-online' ||
@@ -3166,7 +3184,10 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
               </span>
               <div className="daily-strip-tags">
                 {getDailyModifierTags(dailyInfo, gameState.moves).map((tag) => (
-                  <span key={tag} className="adventure-mod-tag">
+                  <span
+                    key={tag}
+                    className={`adventure-mod-tag ${tag.endsWith('em 1') ? 'is-imminent' : ''}`}
+                  >
                     {tag}
                   </span>
                 ))}
@@ -3447,6 +3468,7 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
                   constellations={peekingOpponent ? peekFx.constellations : fx.constellations}
                   moveSeq={peekingOpponent ? peekFx.moveSeq : fx.moveSeq}
                   disabled={boardDisabled}
+                  imminentGravityDirection={peekingOpponent ? null : imminentGravityDirection}
                   waitingMessage={peekingOpponent ? null : waitingMessage}
                   onHoverCell={handleHoverCell}
                   onPlace={handlePlace}

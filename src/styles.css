@@ -815,6 +815,258 @@ input {
   }
 }
 
+/* Imminent Gravitational Wave Edge Warning (GPU-only: transform + opacity, zero board displacement) */
+.board-gravity-warning {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 6;
+}
+
+.gravity-edge-rim,
+.gravity-edge-glow,
+.gravity-edge-chevrons {
+  position: absolute;
+  pointer-events: none;
+}
+
+.gravity-edge-rim {
+  animation: gravityEdgeRimPulse 1.05s ease-in-out infinite alternate;
+}
+
+.gravity-edge-glow {
+  animation: gravityEdgeGlowPulse 1.05s ease-in-out infinite alternate;
+}
+
+.gravity-edge-chevrons {
+  display: flex;
+  align-items: center;
+  justify-content: space-evenly;
+}
+
+.gravity-chevron {
+  width: 8px;
+  height: 8px;
+  border-right: 2.25px solid rgba(224, 242, 254, 0.95);
+  border-bottom: 2.25px solid rgba(224, 242, 254, 0.95);
+  border-radius: 1px;
+  opacity: 0.85;
+}
+
+.board-gravity-warning.is-dir-down .gravity-edge-rim {
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: linear-gradient(
+    90deg,
+    transparent 4%,
+    rgba(56, 189, 248, 0.92) 25%,
+    rgba(186, 230, 253, 0.98) 50%,
+    rgba(56, 189, 248, 0.92) 75%,
+    transparent 96%
+  );
+}
+
+.board-gravity-warning.is-dir-down .gravity-edge-glow {
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 24px;
+  background: linear-gradient(to top, rgba(56, 189, 248, 0.34), transparent);
+}
+
+.board-gravity-warning.is-dir-down .gravity-edge-chevrons {
+  left: 12%;
+  right: 12%;
+  bottom: 4px;
+  flex-direction: row;
+}
+
+.board-gravity-warning.is-dir-down .gravity-chevron {
+  transform: rotate(45deg);
+  animation: gravityChevronDown 1.05s ease-in-out infinite;
+}
+
+.board-gravity-warning.is-dir-up .gravity-edge-rim {
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 3px;
+  background: linear-gradient(
+    90deg,
+    transparent 4%,
+    rgba(56, 189, 248, 0.92) 25%,
+    rgba(186, 230, 253, 0.98) 50%,
+    rgba(56, 189, 248, 0.92) 75%,
+    transparent 96%
+  );
+}
+
+.board-gravity-warning.is-dir-up .gravity-edge-glow {
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 24px;
+  background: linear-gradient(to bottom, rgba(56, 189, 248, 0.34), transparent);
+}
+
+.board-gravity-warning.is-dir-up .gravity-edge-chevrons {
+  left: 12%;
+  right: 12%;
+  top: 4px;
+  flex-direction: row;
+}
+
+.board-gravity-warning.is-dir-up .gravity-chevron {
+  transform: rotate(-135deg);
+  animation: gravityChevronUp 1.05s ease-in-out infinite;
+}
+
+.board-gravity-warning.is-dir-right .gravity-edge-rim {
+  top: 0;
+  bottom: 0;
+  right: 0;
+  width: 3px;
+  background: linear-gradient(
+    180deg,
+    transparent 4%,
+    rgba(56, 189, 248, 0.92) 25%,
+    rgba(186, 230, 253, 0.98) 50%,
+    rgba(56, 189, 248, 0.92) 75%,
+    transparent 96%
+  );
+}
+
+.board-gravity-warning.is-dir-right .gravity-edge-glow {
+  top: 0;
+  bottom: 0;
+  right: 0;
+  width: 24px;
+  background: linear-gradient(to left, rgba(56, 189, 248, 0.34), transparent);
+}
+
+.board-gravity-warning.is-dir-right .gravity-edge-chevrons {
+  top: 12%;
+  bottom: 12%;
+  right: 4px;
+  flex-direction: column;
+}
+
+.board-gravity-warning.is-dir-right .gravity-chevron {
+  transform: rotate(-45deg);
+  animation: gravityChevronRight 1.05s ease-in-out infinite;
+}
+
+.board-gravity-warning.is-dir-left .gravity-edge-rim {
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 3px;
+  background: linear-gradient(
+    180deg,
+    transparent 4%,
+    rgba(56, 189, 248, 0.92) 25%,
+    rgba(186, 230, 253, 0.98) 50%,
+    rgba(56, 189, 248, 0.92) 75%,
+    transparent 96%
+  );
+}
+
+.board-gravity-warning.is-dir-left .gravity-edge-glow {
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 24px;
+  background: linear-gradient(to right, rgba(56, 189, 248, 0.34), transparent);
+}
+
+.board-gravity-warning.is-dir-left .gravity-edge-chevrons {
+  top: 12%;
+  bottom: 12%;
+  left: 4px;
+  flex-direction: column;
+}
+
+.board-gravity-warning.is-dir-left .gravity-chevron {
+  transform: rotate(135deg);
+  animation: gravityChevronLeft 1.05s ease-in-out infinite;
+}
+
+@keyframes gravityEdgeRimPulse {
+  from {
+    opacity: 0.45;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes gravityEdgeGlowPulse {
+  from {
+    opacity: 0.3;
+  }
+  to {
+    opacity: 0.9;
+  }
+}
+
+@keyframes gravityChevronDown {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: translateY(-4px) rotate(45deg);
+  }
+  55% {
+    opacity: 0.98;
+    transform: translateY(1px) rotate(45deg);
+  }
+}
+
+@keyframes gravityChevronUp {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: translateY(4px) rotate(-135deg);
+  }
+  55% {
+    opacity: 0.98;
+    transform: translateY(-1px) rotate(-135deg);
+  }
+}
+
+@keyframes gravityChevronRight {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: translateX(-4px) rotate(-45deg);
+  }
+  55% {
+    opacity: 0.98;
+    transform: translateX(1px) rotate(-45deg);
+  }
+}
+
+@keyframes gravityChevronLeft {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: translateX(4px) rotate(135deg);
+  }
+  55% {
+    opacity: 0.98;
+    transform: translateX(-1px) rotate(135deg);
+  }
+}
+
+.adventure-mod-tag.is-imminent {
+  background: rgba(14, 52, 86, 0.92);
+  border-color: rgba(56, 189, 248, 0.78);
+  color: #e0f2fe;
+}
+
 .danger-pill {
   position: absolute;
   bottom: 10px;
@@ -3106,6 +3358,9 @@ input {
 
 @media (prefers-reduced-motion: reduce) {
   .board-danger::after,
+  .gravity-edge-rim,
+  .gravity-edge-glow,
+  .gravity-chevron,
   .tile-glyph-star,
   .tile-preview-merge .tile,
   .tile-preview-star .tile,

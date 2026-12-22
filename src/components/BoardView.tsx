@@ -10,6 +10,7 @@ import {
   type CellCoord,
   type ConstellationEvent,
   type CursorPiece,
+  type GravityDirection,
   type LockedCell,
   type MergingTile,
   type PlacedCell,
@@ -39,6 +40,7 @@ interface BoardViewProps {
   moveSeq: number;
   disabled?: boolean;
   blackHoleMode?: boolean;
+  imminentGravityDirection?: GravityDirection | null;
   waitingMessage?: string | null;
   onHoverCell: (pos: CursorPos | null) => void;
   onPlace: (row: number, col: number) => void;
@@ -62,6 +64,7 @@ export const BoardView: React.FC<BoardViewProps> = React.memo(({
   moveSeq,
   disabled = false,
   blackHoleMode = false,
+  imminentGravityDirection = null,
   waitingMessage = null,
   onHoverCell,
   onPlace,
@@ -619,6 +622,21 @@ export const BoardView: React.FC<BoardViewProps> = React.memo(({
           ))}
         </div>
       </div>
+
+      {imminentGravityDirection && !overlay && (
+        <div
+          className={`board-gravity-warning is-dir-${imminentGravityDirection}`}
+          aria-hidden="true"
+        >
+          <div className="gravity-edge-glow" />
+          <div className="gravity-edge-rim" />
+          <div className="gravity-edge-chevrons">
+            <span className="gravity-chevron" />
+            <span className="gravity-chevron" />
+            <span className="gravity-chevron" />
+          </div>
+        </div>
+      )}
 
       {isDanger && !waitingMessage && (
         <div
