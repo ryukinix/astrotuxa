@@ -1074,10 +1074,19 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
 
         if (msg.type === 'comp_attack') {
           let bannerText: string | null = null;
+          let gravFx: ReturnType<typeof applyGravityDown> | null = null;
           setGameState((prev) => {
             const applied = applyIncomingCompAttack(prev, msg.attack, rngRef.current);
             if (!applied.changed) return prev;
             bannerText = applied.formatBanner(msg.fromName);
+            if (
+              applied.gravityResult &&
+              (applied.gravityResult.pointsGained > 0 ||
+                applied.gravityResult.explosions.length > 0 ||
+                applied.gravityResult.mergedCells.length > 0)
+            ) {
+              gravFx = applied.gravityResult;
+            }
             if (ws.readyState === WebSocket.OPEN) {
               ws.send(
                 JSON.stringify({
@@ -1094,7 +1103,25 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
             }
             return applied.state;
           });
-          playMoveSound(mutedRef.current);
+          if (gravFx) {
+            const g = gravFx as ReturnType<typeof applyGravityDown>;
+            triggerFx(
+              g.mergedCells,
+              g.mergingTiles,
+              [],
+              g.explosions,
+              g.pointsGained,
+              g.starsCreated,
+              g.chainCount,
+              g.constellations,
+              null,
+              false,
+              1,
+              g.anomalyTriggered,
+            );
+          } else {
+            playMoveSound(mutedRef.current);
+          }
           triggerHaptic('danger');
           const resolvedBanner =
             bannerText ??
@@ -1362,25 +1389,98 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
 
       let finalState = result.state;
       let adventureDynamicBanner: string | null = null;
+      let fxMergedCells = result.mergedCells;
+      let fxMergingTiles = result.mergingTiles;
+      let fxExplosions = result.explosions;
+      let fxConstellations = result.constellations;
+      let fxPointsGained = result.pointsGained;
+      let fxStarsCreated = result.starsCreated;
+      let fxChainCount = result.chainCount;
+      let fxAnomalyTriggered = result.anomalyTriggered;
 
       if (activeMode === 'adventure' && activeStage) {
-        const nextMetrics = updateAdventureMetrics(adventureMetrics, {
+        let nextMetrics = updateAdventureMetrics(adventureMetrics, {
           constellations: result.constellations,
           starsCreated: result.starsCreated,
           mergedCells: result.mergedCells,
         });
-        setAdventureMetrics(nextMetrics);
 
-        const evalRes = evaluateStageObjective(activeStage.objective, finalState, nextMetrics);
-        const hasMergeOrBlastFx =
-          result.explosions.length > 0 ||
-          result.mergingTiles.length > 0 ||
-          result.mergedCells.length > 0 ||
-          result.constellations.length > 0;
-        const extraChainMs = Math.max(0, result.chainCount - 1) * 220;
-        const endDelayMs = hasMergeOrBlastFx
-          ? (result.explosions.length > 0 ? 1150 : 860) + extraChainMs + 120
-          : 360;
+        let evalRes = evaluateStageObjective(activeStage.objective, finalState, nextMetrics);
+
+        const computeEndDelay = (
+          exps: SupernovaEvent[],
+          mTiles: MergingTile[],
+          mCells: CellCoord[],
+          consts: ConstellationEvent[],
+          chains: number,
+        ) => {
+          const hasFx =
+            exps.length > 0 || mTiles.length > 0 || mCells.length > 0 || consts.length > 0;
+          const extraChainMs = Math.max(0, chains - 1) * 220;
+          return hasFx ? (exps.length > 0 ? 1150 : 860) + extraChainMs + 120 : 360;
+        };
+
+        if (!evalRes.completed) {
+          if (
+            activeStage.modifiers.gravityInterval &&
+            finalState.moves > 0 &&
+            finalState.moves % activeStage.modifiers.gravityInterval === 0
+          ) {
+            const grav = applyGravityDown(finalState, rngRef.current);
+            finalState = grav.state;
+            if (grav.movedCount > 0) {
+              adventureDynamicBanner =
+                grav.pointsGained > 0
+                  ? `⬇️ Gravidade +${grav.pointsGained} pts!`
+                  : '⬇️ Pulso Gravitacional!';
+            }
+            if (
+              grav.pointsGained > 0 ||
+              grav.explosions.length > 0 ||
+              grav.mergedCells.length > 0
+            ) {
+              fxMergedCells = [...fxMergedCells, ...grav.mergedCells];
+              fxMergingTiles = [...fxMergingTiles, ...grav.mergingTiles];
+              fxExplosions = [...fxExplosions, ...grav.explosions];
+              fxConstellations = [...fxConstellations, ...grav.constellations];
+              fxPointsGained += grav.pointsGained;
+              fxStarsCreated += grav.starsCreated;
+              fxChainCount += grav.chainCount;
+              fxAnomalyTriggered = fxAnomalyTriggered || grav.anomalyTriggered;
+
+              nextMetrics = updateAdventureMetrics(nextMetrics, {
+                constellations: grav.constellations,
+                starsCreated: grav.starsCreated,
+                mergedCells: grav.mergedCells,
+              });
+              evalRes = evaluateStageObjective(activeStage.objective, finalState, nextMetrics);
+            }
+          }
+          if (
+            !evalRes.completed &&
+            !finalState.gameOver &&
+            activeStage.modifiers.debrisInterval &&
+            finalState.moves > 0 &&
+            finalState.moves % activeStage.modifiers.debrisInterval === 0
+          ) {
+            const deb = injectDebrisTile(finalState, rngRef.current);
+            finalState = deb.state;
+            if (deb.injected) {
+              adventureDynamicBanner = adventureDynamicBanner
+                ? '⬇️ Gravidade + ☄️ Detrito!'
+                : '☄️ Tempestade de Poeira!';
+            }
+          }
+        }
+
+        setAdventureMetrics(nextMetrics);
+        const endDelayMs = computeEndDelay(
+          fxExplosions,
+          fxMergingTiles,
+          fxMergedCells,
+          fxConstellations,
+          fxChainCount,
+        );
 
         if (evalRes.completed) {
           const stars = computeStageStars(activeStage, {
@@ -1399,45 +1499,18 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
             playSectorAdvanceSound(mutedRef.current);
             triggerHaptic('supernova');
           }, endDelayMs);
-        } else {
-          if (
-            activeStage.modifiers.gravityInterval &&
-            finalState.moves > 0 &&
-            finalState.moves % activeStage.modifiers.gravityInterval === 0
-          ) {
-            const grav = applyGravityDown(finalState);
-            finalState = grav.state;
-            if (grav.movedCount > 0) {
-              adventureDynamicBanner = '⬇️ Pulso Gravitacional!';
-            }
+        } else if (
+          finalState.gameOver ||
+          (activeStage.maxMoves !== null && finalState.moves >= activeStage.maxMoves)
+        ) {
+          setAdventureStatus('finishing');
+          if (adventureEndTimerRef.current !== null) {
+            window.clearTimeout(adventureEndTimerRef.current);
           }
-          if (
-            !finalState.gameOver &&
-            activeStage.modifiers.debrisInterval &&
-            finalState.moves > 0 &&
-            finalState.moves % activeStage.modifiers.debrisInterval === 0
-          ) {
-            const deb = injectDebrisTile(finalState, rngRef.current);
-            finalState = deb.state;
-            if (deb.injected) {
-              adventureDynamicBanner = adventureDynamicBanner
-                ? '⬇️ Gravidade + ☄️ Detrito!'
-                : '☄️ Tempestade de Poeira!';
-            }
-          }
-          if (
-            finalState.gameOver ||
-            (activeStage.maxMoves !== null && finalState.moves >= activeStage.maxMoves)
-          ) {
-            setAdventureStatus('finishing');
-            if (adventureEndTimerRef.current !== null) {
-              window.clearTimeout(adventureEndTimerRef.current);
-            }
-            adventureEndTimerRef.current = window.setTimeout(() => {
-              adventureEndTimerRef.current = null;
-              setAdventureStatus('lost');
-            }, endDelayMs);
-          }
+          adventureEndTimerRef.current = window.setTimeout(() => {
+            adventureEndTimerRef.current = null;
+            setAdventureStatus('lost');
+          }, endDelayMs);
         }
       } else if (activeMode === 'puzzle' && activePuzzle) {
         const won = activePuzzle.checkWin(result.state, result);
@@ -1573,21 +1646,21 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
       }
 
       triggerFx(
-        result.mergedCells,
-        result.mergingTiles,
+        fxMergedCells,
+        fxMergingTiles,
         result.placedCells,
-        result.explosions,
-        result.pointsGained,
-        result.starsCreated,
-        result.chainCount,
-        result.constellations,
+        fxExplosions,
+        fxPointsGained,
+        fxStarsCreated,
+        fxChainCount,
+        fxConstellations,
         newSectorName,
         result.hardModeDoubleBonus,
         result.streakMultiplier,
-        result.anomalyTriggered,
+        fxAnomalyTriggered,
       );
 
-      if (compCounterBanner && result.explosions.length === 0) {
+      if (compCounterBanner && fxExplosions.length === 0) {
         setFx((prev) => ({
           ...prev,
           bannerSeq: prev.bannerSeq + 1,
@@ -1596,7 +1669,7 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
         }));
       }
 
-      if (adventureDynamicBanner && result.explosions.length === 0) {
+      if (adventureDynamicBanner && fxExplosions.length === 0) {
         setFx((prev) => ({
           ...prev,
           bannerSeq: prev.bannerSeq + 1,

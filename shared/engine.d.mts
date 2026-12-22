@@ -213,9 +213,26 @@ export function clearOneDebrisTile(
   state: GameState,
   rng?: () => number,
 ): { cleared: boolean; cell: PlacedCell | null; state: GameState };
+export interface GravityResult {
+  movedCount: number;
+  pointsGained: number;
+  mergePoints: number;
+  explosionPoints: number;
+  mergedCells: CellCoord[];
+  mergingTiles: MergingTile[];
+  explosions: SupernovaEvent[];
+  constellations: ConstellationEvent[];
+  starsCreated: number;
+  chainCount: number;
+  anomalyTriggered: boolean;
+  hypernovasCount: number;
+  state: GameState;
+}
+
 export function applyGravityDown(
   state: GameState,
-): { movedCount: number; state: GameState };
+  rng?: () => number,
+): GravityResult;
 
 export interface PlacementPreview {
   valid: boolean;

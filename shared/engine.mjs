@@ -525,81 +525,26 @@ function findAdjacentStars(board, row, col, lockedCells = []) {
 }
 
 /**
- * Place the current cursor piece (single or double) at `(row, col)` with optional `orientation`,
- * resolving aligned 3+ merges (pivoting on the placed cell(s), including chain reactions),
- * Constellation bonuses (4+ tiles), and Star + Star 3x3 Supernova blasts.
+ * Resolve synchronous merge waves (3+ line/L/T/+ alignments, Constellations, chains)
+ * and Star + Star Supernova / Hypernova blasts across `pivots` on `nextBoard` (mutating `nextBoard`).
  */
-export function placeTile(state, row, col, rng = Math.random, orientationOverride) {
-  const hardMode = Boolean(state.hardMode);
-  const blockedCells = state.blockedCells ?? [];
-  const activeLockedCells = (state.lockedCells ?? []).filter((c) => c.turns > 0);
-  const effectiveOrientation = hardMode ? state.currentPiece.orientation : orientationOverride;
-  const targetCells = resolvePlacementCells(
-    state.currentPiece,
-    row,
-    col,
-    effectiveOrientation,
-  );
-
-  if (
-    state.gameOver ||
-    !targetCells ||
-    targetCells.some(
-      (c) =>
-        state.board[c.row][c.col] !== null ||
-        isBlockedCell(c.row, c.col, blockedCells) ||
-        isLockedCell(c.row, c.col, activeLockedCells),
-    )
-  ) {
-    return {
-      state,
-      placed: false,
-      placedCells: [],
-      pointsGained: 0,
-      mergePoints: 0,
-      explosionPoints: 0,
-      mergedCells: [],
-      mergingTiles: [],
-      explosions: [],
-      constellations: [],
-      starsCreated: 0,
-      chainCount: 0,
-      hardModeDoubleBonus: false,
-      mergeStreak: state.mergeStreak ?? 0,
-      streakMultiplier: 1,
-      anomalyTriggered: false,
-      hypernovasCount: 0,
-    };
-  }
-
-  const nextBoard = cloneBoard(state.board);
-  let nextTileId = state.nextTileId;
-  const placedCells = [];
-
-  for (const tc of targetCells) {
-    const id = nextTileId++;
-    nextBoard[tc.row][tc.col] = { id, value: tc.value };
-    placedCells.push({ row: tc.row, col: tc.col, value: tc.value, id });
-  }
-
+function resolveBoardWaves(nextBoard, pivots, { blockedCells, activeLockedCells, nextTileId }) {
   let mergePoints = 0;
   let explosionPoints = 0;
   let starsCreated = 0;
   let wave = 0;
+  let tileIdCursor = nextTileId;
   const mergedPivotMap = new Map();
   const mergingTiles = [];
   const explosions = [];
   const constellations = [];
 
-  // Resolve merges in synchronous waves across all placed pivots so that when a double piece
-  // with different values triggers two independent merges, both are resolved and scored
-  // independently before any subsequent chain reactions or supernovas run.
   while (true) {
     // 1. Collect all independent 3+ merges for this wave from the current board state.
     const waveMerges = [];
     const claimedKeys = new Set();
 
-    for (const pivot of placedCells) {
+    for (const pivot of pivots) {
       const pr = pivot.row;
       const pc = pivot.col;
       const pivotKey = `${pr},${pc}`;
@@ -617,7 +562,7 @@ export function placeTile(state, row, col, rng = Math.random, orientationOverrid
       );
       if (aligned.length < MIN_ALIGN_COUNT) continue;
 
-      // Ensure disjoint claims if both halves of a same-value double piece touch the same group.
+      // Ensure disjoint claims if multiple pivots touch the same group.
       if (aligned.some((p) => claimedKeys.has(`${p.row},${p.col}`))) continue;
 
       for (const p of aligned) {
@@ -669,7 +614,7 @@ export function placeTile(state, row, col, rng = Math.random, orientationOverrid
           }
         }
 
-        nextBoard[pr][pc] = { id: nextTileId++, value: newValue };
+        nextBoard[pr][pc] = { id: tileIdCursor++, value: newValue };
         mergedPivotMap.set(`${pr},${pc}`, {
           row: pr,
           col: pc,
@@ -682,9 +627,9 @@ export function placeTile(state, row, col, rng = Math.random, orientationOverrid
       continue;
     }
 
-    // 2. If no normal merges remain in this wave, check for Star + Star 3x3 Supernova blasts.
+    // 2. If no normal merges remain in this wave, check for Star + Star Supernova / Hypernova blasts.
     let detonated = false;
-    for (const pivot of placedCells) {
+    for (const pivot of pivots) {
       const pr = pivot.row;
       const pc = pivot.col;
       const pivotTile = nextBoard[pr][pc];
@@ -790,7 +735,98 @@ export function placeTile(state, row, col, rng = Math.random, orientationOverrid
   const survivingMergedCells = Array.from(mergedPivotMap.values()).filter(
     (m) => nextBoard[m.row][m.col] !== null,
   );
-  const totalChains = wave;
+
+  return {
+    mergePoints,
+    explosionPoints,
+    starsCreated,
+    totalChains: wave,
+    mergedPivotMap,
+    survivingMergedCells,
+    mergingTiles,
+    explosions,
+    constellations,
+    nextTileId: tileIdCursor,
+  };
+}
+
+/**
+ * Place the current cursor piece (single or double) at `(row, col)` with optional `orientation`,
+ * resolving aligned 3+ merges (pivoting on the placed cell(s), including chain reactions),
+ * Constellation bonuses (4+ tiles), and Star + Star 3x3 Supernova blasts.
+ */
+export function placeTile(state, row, col, rng = Math.random, orientationOverride) {
+  const hardMode = Boolean(state.hardMode);
+  const blockedCells = state.blockedCells ?? [];
+  const activeLockedCells = (state.lockedCells ?? []).filter((c) => c.turns > 0);
+  const effectiveOrientation = hardMode ? state.currentPiece.orientation : orientationOverride;
+  const targetCells = resolvePlacementCells(
+    state.currentPiece,
+    row,
+    col,
+    effectiveOrientation,
+  );
+
+  if (
+    state.gameOver ||
+    !targetCells ||
+    targetCells.some(
+      (c) =>
+        state.board[c.row][c.col] !== null ||
+        isBlockedCell(c.row, c.col, blockedCells) ||
+        isLockedCell(c.row, c.col, activeLockedCells),
+    )
+  ) {
+    return {
+      state,
+      placed: false,
+      placedCells: [],
+      pointsGained: 0,
+      mergePoints: 0,
+      explosionPoints: 0,
+      mergedCells: [],
+      mergingTiles: [],
+      explosions: [],
+      constellations: [],
+      starsCreated: 0,
+      chainCount: 0,
+      hardModeDoubleBonus: false,
+      mergeStreak: state.mergeStreak ?? 0,
+      streakMultiplier: 1,
+      anomalyTriggered: false,
+      hypernovasCount: 0,
+    };
+  }
+
+  const nextBoard = cloneBoard(state.board);
+  let nextTileId = state.nextTileId;
+  const placedCells = [];
+
+  for (const tc of targetCells) {
+    const id = nextTileId++;
+    nextBoard[tc.row][tc.col] = { id, value: tc.value };
+    placedCells.push({ row: tc.row, col: tc.col, value: tc.value, id });
+  }
+
+  // Resolve merges in synchronous waves across all placed pivots so that when a double piece
+  // with different values triggers two independent merges, both are resolved and scored
+  // independently before any subsequent chain reactions or supernovas run.
+  const waveRes = resolveBoardWaves(nextBoard, placedCells, {
+    blockedCells,
+    activeLockedCells,
+    nextTileId,
+  });
+  let { mergePoints, explosionPoints } = waveRes;
+  const {
+    starsCreated,
+    totalChains,
+    mergedPivotMap,
+    survivingMergedCells,
+    mergingTiles,
+    explosions,
+    constellations,
+  } = waveRes;
+  nextTileId = waveRes.nextTileId;
 
   const nextCurrentPiece = state.nextPiece;
   const nextUpcomingPiece = pickRandomPiece(rng, nextBoard, hardMode);
@@ -1066,24 +1102,31 @@ export function applyOrbitLock(state, turns = 2) {
 }
 
 /**
- * Adventure dynamic modifier: pull all free tiles downward until they hit the bottom,
- * another tile, or a blocked crater cell. Preserves tile IDs.
+ * Gravity pulse (Adventure modifier & Competitive Hypernova attack):
+ * pull all free tiles downward until they hit the bottom, another tile, a blocked crater,
+ * or a locked cell, then resolve any resulting 3+ merges, Constellations, chains,
+ * and Star + Star Supernova/Hypernova blasts as if those shifted tiles had been placed.
  */
-export function applyGravityDown(state) {
+export function applyGravityDown(state, rng = Math.random) {
   const blocked = state.blockedCells ?? [];
+  const activeLockedCells = (state.lockedCells ?? []).filter((c) => c.turns > 0);
   const nextBoard = cloneBoard(state.board);
   let movedCount = 0;
+  const movedPivots = [];
 
   for (let col = 0; col < GRID_SIZE; col++) {
     for (let row = GRID_SIZE - 2; row >= 0; row--) {
       const tile = nextBoard[row][col];
-      if (!tile || isBlockedCell(row, col, blocked)) continue;
+      if (!tile || isBlockedCell(row, col, blocked) || isLockedCell(row, col, activeLockedCells)) {
+        continue;
+      }
 
       let targetRow = row;
       while (
         targetRow + 1 < GRID_SIZE &&
         nextBoard[targetRow + 1][col] === null &&
-        !isBlockedCell(targetRow + 1, col, blocked)
+        !isBlockedCell(targetRow + 1, col, blocked) &&
+        !isLockedCell(targetRow + 1, col, activeLockedCells)
       ) {
         targetRow++;
       }
@@ -1092,19 +1135,108 @@ export function applyGravityDown(state) {
         nextBoard[targetRow][col] = tile;
         nextBoard[row][col] = null;
         movedCount++;
+        movedPivots.push({ row: targetRow, col, value: tile.value, id: tile.id });
       }
     }
   }
 
+  let mergePoints = 0;
+  let explosionPoints = 0;
+  let starsCreated = 0;
+  let totalChains = 0;
+  let survivingMergedCells = [];
+  let mergingTiles = [];
+  let explosions = [];
+  let constellations = [];
+  let nextTileId = state.nextTileId;
+  let anomalyTriggered = false;
+  let nextAnomalyCell = state.anomalyCell ?? null;
+  let nextLockedCells = activeLockedCells;
+
+  if (movedPivots.length > 0) {
+    const waveRes = resolveBoardWaves(nextBoard, movedPivots, {
+      blockedCells: blocked,
+      activeLockedCells,
+      nextTileId,
+    });
+    mergePoints = waveRes.mergePoints;
+    explosionPoints = waveRes.explosionPoints;
+    starsCreated = waveRes.starsCreated;
+    totalChains = waveRes.totalChains;
+    survivingMergedCells = waveRes.survivingMergedCells;
+    mergingTiles = waveRes.mergingTiles;
+    explosions = waveRes.explosions;
+    constellations = waveRes.constellations;
+    nextTileId = waveRes.nextTileId;
+
+    if (nextAnomalyCell) {
+      const aKey = `${nextAnomalyCell.row},${nextAnomalyCell.col}`;
+      const hitByMerge = waveRes.mergedPivotMap.has(aKey);
+      const hitByExplosion = explosions.some(
+        (e) => e.row === nextAnomalyCell.row && e.col === nextAnomalyCell.col,
+      );
+      if (hitByMerge || hitByExplosion) {
+        anomalyTriggered = true;
+        mergePoints *= 2;
+        explosionPoints *= 2;
+        for (const exp of explosions) {
+          exp.points *= 2;
+        }
+        nextAnomalyCell = null;
+      }
+    }
+
+    if (explosions.length > 0) {
+      const blastedLockKeys = new Set();
+      for (const exp of explosions) {
+        for (const c of exp.cells) {
+          blastedLockKeys.add(`${c.row},${c.col}`);
+        }
+      }
+      nextLockedCells = activeLockedCells.filter(
+        (lc) => !blastedLockKeys.has(`${lc.row},${lc.col}`),
+      );
+      if (!nextAnomalyCell) {
+        const emptyCells = getEmptyCells(
+          nextBoard,
+          combineBlockedAndLocked(blocked, nextLockedCells),
+        );
+        if (emptyCells.length > 0) {
+          const [ar, ac] = emptyCells[Math.floor(rng() * emptyCells.length)];
+          nextAnomalyCell = { row: ar, col: ac, ttl: ANOMALY_TTL };
+        }
+      }
+    }
+  }
+
+  const pointsGained = mergePoints + explosionPoints;
+  const hypernovasCount = explosions.filter((e) => e.isHypernova).length;
+
   const nextState = {
     ...state,
     board: nextBoard,
+    lockedCells: nextLockedCells,
+    anomalyCell: nextAnomalyCell,
+    score: state.score + pointsGained,
+    supernovas: state.supernovas + explosions.length,
+    nextTileId,
     gameOver: false,
   };
   nextState.gameOver = !hasAnyLegalAction(nextState);
 
   return {
     movedCount,
+    pointsGained,
+    mergePoints,
+    explosionPoints,
+    mergedCells: survivingMergedCells,
+    mergingTiles,
+    explosions,
+    constellations,
+    starsCreated,
+    chainCount: totalChains,
+    anomalyTriggered,
+    hypernovasCount,
     state: nextState,
   };
 }

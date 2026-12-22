@@ -66,6 +66,58 @@ describe('Engine adventure modifiers (blockedCells, disableHold, gravity)', () =
     expect(res.state.board[2][3]?.id).toBe(12);
     expect(res.state.board[3][3]).toBeNull();
   });
+
+  it('triggers 3+ merges and Constellations when gravity aligns tiles', () => {
+    const board = createEmptyBoard();
+    // Bottom row already has two 2s at (5,0) and (5,2), plus a 2 at (4,1);
+    // dropping a 2 from (0,1) creates a 4-tile T/L Constellation of 2s!
+    board[5][0] = { id: 1, value: 2 };
+    board[5][2] = { id: 2, value: 2 };
+    board[5][3] = { id: 3, value: 2 };
+    board[0][1] = { id: 4, value: 2 };
+
+    const state = {
+      ...createInitialState(() => 0.1),
+      board,
+      nextTileId: 10,
+    };
+
+    const res = applyGravityDown(state, () => 0.5);
+    expect(res.movedCount).toBe(1);
+    expect(res.constellations).toHaveLength(1);
+    expect(res.constellations[0].multiplier).toBe(1.5);
+    // 4 tiles of value 2 = 8 * 1.5 = 12 pts
+    expect(res.pointsGained).toBe(12);
+    expect(res.state.score).toBe(12);
+    expect(res.state.board[5][1]?.value).toBe(3);
+    expect(res.state.board[5][0]).toBeNull();
+    expect(res.state.board[5][2]).toBeNull();
+    expect(res.state.board[5][3]).toBeNull();
+  });
+
+  it('triggers Supernova blast when gravity drops two Stars adjacent to each other', () => {
+    const board = createEmptyBoard();
+    board[5][1] = { id: 1, value: 7 }; // Star already at bottom
+    board[0][2] = { id: 2, value: 7 }; // Star falls to (5,2) -> adjacent to (5,1)!
+    board[4][2] = { id: 3, value: 3 }; // Tile falls to (5,2)? Wait: put neighbor at (5,0)
+    board[4][2] = null;
+    board[5][0] = { id: 3, value: 3 };
+
+    const state = {
+      ...createInitialState(() => 0.1),
+      board,
+      nextTileId: 10,
+    };
+
+    const res = applyGravityDown(state, () => 0.5);
+    expect(res.movedCount).toBe(1);
+    expect(res.explosions).toHaveLength(1);
+    expect(res.explosions[0].isHypernova).toBe(false);
+    expect(res.state.supernovas).toBe(1);
+    expect(res.pointsGained).toBeGreaterThan(0);
+    expect(res.state.board[5][1]).toBeNull();
+    expect(res.state.board[5][2]).toBeNull();
+  });
 });
 
 describe('Adventure Mode catalog and objective evaluator', () => {

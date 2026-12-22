@@ -10,6 +10,7 @@ import {
   type CellCoord,
   type CompAttackOptions,
   type GameState,
+  type GravityResult,
   type MergingTile,
   type PlaceResult,
   type PlacedCell,
@@ -254,6 +255,7 @@ export function applyIncomingCompAttack(
   changed: boolean;
   eventLabel: string;
   formatBanner: (fromName: string) => string;
+  gravityResult?: GravityResult;
 } {
   if (attack.kind === 'debris') {
     let next = state;
@@ -295,7 +297,7 @@ export function applyIncomingCompAttack(
         debrisAdded += 1;
       }
     }
-    const grav = applyGravityDown(next);
+    const grav = applyGravityDown(next, rng);
     next = grav.state;
     return {
       state: next,
@@ -303,6 +305,7 @@ export function applyIncomingCompAttack(
       eventLabel: 'Pulso Gravitacional!',
       formatBanner: (fromName) =>
         `🌌 Hypernova de ${fromName}! Pulso Gravitacional${debrisAdded > 0 ? ` +${debrisAdded} detritos` : ''}`,
+      gravityResult: grav,
     };
   }
 
