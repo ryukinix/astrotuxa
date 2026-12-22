@@ -225,7 +225,7 @@ export function buildOutgoingCompAttacks(
       if (c.cells.length >= 4) {
         attacks.push({
           kind: 'lock',
-          cells: c.cells.map((cell) => ({ row: cell.row, col: cell.col })),
+          cells: [{ row: c.pivot.row, col: c.pivot.col }],
           turns: getConstellationLockTurns(c.cells.length),
         });
       }
@@ -281,9 +281,14 @@ export function applyIncomingCompAttack(
     return {
       state: res.state,
       changed: res.lockedCount > 0,
-      eventLabel: `${res.lockedCount} cél. travadas!`,
+      eventLabel:
+        res.lockedCount === 1
+          ? `Posição travada (${attack.turns}t)!`
+          : `${res.lockedCount} cél. travadas!`,
       formatBanner: (fromName) =>
-        `🔒 Constelação de ${fromName}! ${res.lockedCount} células travadas (${attack.turns}t)`,
+        res.lockedCount === 1
+          ? `🔒 Constelação de ${fromName}! Posição travada (${attack.turns}t)`
+          : `🔒 Constelação de ${fromName}! ${res.lockedCount} células travadas (${attack.turns}t)`,
     };
   }
 

@@ -24,7 +24,7 @@ const ATTACK_ITEMS: {
     key: 'constellationLock',
     icon: '🔒',
     title: 'Trava de Constelação (4+)',
-    desc: 'Trava todas as células equivalentes do rival (2–4 turnos), impedindo aglutinação.',
+    desc: 'Trava a célula do pivô equivalente no rival (2–4 turnos), impedindo aglutinação.',
   },
   {
     key: 'hypernovaGravity',
