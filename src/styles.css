@@ -189,10 +189,65 @@ input {
 
 .daily-strip {
   display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 10px;
+  border-color: rgba(255, 212, 82, 0.34);
+}
+
+.daily-strip-top {
+  display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 6px 12px;
-  border-color: rgba(255, 212, 82, 0.34);
+  gap: 8px;
+}
+
+.daily-strip-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 5px 8px;
+}
+
+.daily-phenomenon-title {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #e2e8f0;
+  white-space: nowrap;
+}
+
+.daily-strip-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.daily-phenomenon-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(16, 26, 58, 0.72);
+  border: 1px solid rgba(255, 212, 82, 0.28);
+  margin-bottom: 10px;
+}
+
+.daily-phenomenon-card-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: var(--accent-gold);
+}
+
+.daily-phenomenon-card-desc {
+  margin: 0;
+  font-size: 0.78rem;
+  line-height: 1.38;
+  color: var(--text-muted);
 }
 
 .daily-badge {

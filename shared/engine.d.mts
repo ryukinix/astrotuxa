@@ -213,7 +213,10 @@ export function clearOneDebrisTile(
   state: GameState,
   rng?: () => number,
 ): { cleared: boolean; cell: PlacedCell | null; state: GameState };
+export type GravityDirection = 'down' | 'up' | 'left' | 'right';
+
 export interface GravityResult {
+  direction: GravityDirection;
   movedCount: number;
   pointsGained: number;
   mergePoints: number;
@@ -229,10 +232,22 @@ export interface GravityResult {
   state: GameState;
 }
 
+export function applyGravity(
+  state: GameState,
+  direction?: GravityDirection,
+  rng?: () => number,
+): GravityResult;
+
 export function applyGravityDown(
   state: GameState,
   rng?: () => number,
 ): GravityResult;
+
+export function spawnGravityAnomaly(
+  state: GameState,
+  rng?: () => number,
+  ttl?: number,
+): { spawned: boolean; anomalyCell: AnomalyCell | null; state: GameState };
 
 export interface PlacementPreview {
   valid: boolean;

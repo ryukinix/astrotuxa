@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   fetchDailyLeaderboard,
+  getDailyModifierTags,
   submitDailyScore,
   type DailyChallengeInfo,
   type DailyLeaderboardEntry,
@@ -87,6 +88,21 @@ export const DailyLeaderboardModal: React.FC<DailyLeaderboardModalProps> = ({
         </div>
 
         <div className="daily-leaderboard-panel">
+          <div className="daily-phenomenon-card">
+            <div className="daily-phenomenon-card-head">
+              <span>{dailyInfo.phenomenon.icon}</span>
+              <span>{dailyInfo.phenomenon.name}</span>
+            </div>
+            <p className="daily-phenomenon-card-desc">{dailyInfo.phenomenon.description}</p>
+            <div className="daily-strip-tags">
+              {getDailyModifierTags(dailyInfo).map((tag) => (
+                <span key={tag} className="adventure-mod-tag">
+                  {tag}
+                </span>
+              ))}
+            </div>
+          </div>
+
           {submittableScore > 0 && (
             <form className="daily-submit-form" onSubmit={handleSubmit}>
               <div className="name-input-row">

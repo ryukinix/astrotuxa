@@ -1070,40 +1070,72 @@ export function applyOrbitLock(state, turns = 2) {
 }
 
 /**
- * Gravity pulse (Adventure modifier & Competitive Hypernova attack):
- * pull all free tiles downward until they hit the bottom, another tile, a blocked crater,
- * or a locked cell, then resolve any resulting 3+ merges, Constellations, chains,
- * and Star + Star Supernova/Hypernova blasts as if those shifted tiles had been placed.
+ * Directional gravity wave (Daily Challenge, Adventure modifier & Competitive Hypernova attack):
+ * pull all free tiles along `direction` ('down' | 'up' | 'left' | 'right') until they hit the
+ * board edge, another tile, a blocked crater, or a locked cell, then resolve any resulting 3+
+ * merges, Constellations, chains, and Star + Star Supernova/Hypernova blasts as if those shifted
+ * tiles had been placed.
  */
-export function applyGravityDown(state, rng = Math.random) {
+export function applyGravity(state, direction = 'down', rng = Math.random) {
+  const dir =
+    direction === 'up' || direction === 'left' || direction === 'right' ? direction : 'down';
   const blocked = state.blockedCells ?? [];
   const activeLockedCells = (state.lockedCells ?? []).filter((c) => c.turns > 0);
   const nextBoard = cloneBoard(state.board);
   let movedCount = 0;
   const movedPivots = [];
 
-  for (let col = 0; col < GRID_SIZE; col++) {
-    for (let row = GRID_SIZE - 2; row >= 0; row--) {
-      const tile = nextBoard[row][col];
-      if (!tile || isBlockedCell(row, col, blocked) || isLockedCell(row, col, activeLockedCells)) {
-        continue;
-      }
+  const isImmovable = (r, c) =>
+    isBlockedCell(r, c, blocked) || isLockedCell(r, c, activeLockedCells);
 
-      let targetRow = row;
-      while (
-        targetRow + 1 < GRID_SIZE &&
-        nextBoard[targetRow + 1][col] === null &&
-        !isBlockedCell(targetRow + 1, col, blocked) &&
-        !isLockedCell(targetRow + 1, col, activeLockedCells)
-      ) {
-        targetRow++;
+  if (dir === 'down' || dir === 'up') {
+    const step = dir === 'down' ? 1 : -1;
+    const startRow = dir === 'down' ? GRID_SIZE - 2 : 1;
+    const endRow = dir === 'down' ? -1 : GRID_SIZE;
+    for (let col = 0; col < GRID_SIZE; col++) {
+      for (let row = startRow; row !== endRow; row -= step) {
+        const tile = nextBoard[row][col];
+        if (!tile || isImmovable(row, col)) continue;
+        let targetRow = row;
+        while (
+          targetRow + step >= 0 &&
+          targetRow + step < GRID_SIZE &&
+          nextBoard[targetRow + step][col] === null &&
+          !isImmovable(targetRow + step, col)
+        ) {
+          targetRow += step;
+        }
+        if (targetRow !== row) {
+          nextBoard[targetRow][col] = tile;
+          nextBoard[row][col] = null;
+          movedCount++;
+          movedPivots.push({ row: targetRow, col, value: tile.value, id: tile.id });
+        }
       }
-
-      if (targetRow !== row) {
-        nextBoard[targetRow][col] = tile;
-        nextBoard[row][col] = null;
-        movedCount++;
-        movedPivots.push({ row: targetRow, col, value: tile.value, id: tile.id });
+    }
+  } else {
+    const step = dir === 'right' ? 1 : -1;
+    const startCol = dir === 'right' ? GRID_SIZE - 2 : 1;
+    const endCol = dir === 'right' ? -1 : GRID_SIZE;
+    for (let row = 0; row < GRID_SIZE; row++) {
+      for (let col = startCol; col !== endCol; col -= step) {
+        const tile = nextBoard[row][col];
+        if (!tile || isImmovable(row, col)) continue;
+        let targetCol = col;
+        while (
+          targetCol + step >= 0 &&
+          targetCol + step < GRID_SIZE &&
+          nextBoard[row][targetCol + step] === null &&
+          !isImmovable(row, targetCol + step)
+        ) {
+          targetCol += step;
+        }
+        if (targetCol !== col) {
+          nextBoard[row][targetCol] = tile;
+          nextBoard[row][col] = null;
+          movedCount++;
+          movedPivots.push({ row, col: targetCol, value: tile.value, id: tile.id });
+        }
       }
     }
   }
@@ -1193,6 +1225,7 @@ export function applyGravityDown(state, rng = Math.random) {
   nextState.gameOver = !hasAnyLegalAction(nextState);
 
   return {
+    direction: dir,
     movedCount,
     pointsGained,
     mergePoints,
@@ -1206,6 +1239,38 @@ export function applyGravityDown(state, rng = Math.random) {
     anomalyTriggered,
     hypernovasCount,
     state: nextState,
+  };
+}
+
+/**
+ * Downward gravity pulse wrapper for Adventure & Competitive Hypernova attacks.
+ */
+export function applyGravityDown(state, rng = Math.random) {
+  return applyGravity(state, 'down', rng);
+}
+
+/**
+ * Spawn a x2 Gravity Anomaly cell on a random empty, non-blocked, non-locked cell
+ * if no anomaly is currently active.
+ */
+export function spawnGravityAnomaly(state, rng = Math.random, ttl = ANOMALY_TTL) {
+  if (state.gameOver || state.anomalyCell) {
+    return { spawned: false, anomalyCell: state.anomalyCell ?? null, state };
+  }
+  const blocked = combineBlockedAndLocked(state.blockedCells ?? [], state.lockedCells ?? []);
+  const emptyCells = getEmptyCells(state.board, blocked);
+  if (emptyCells.length === 0) {
+    return { spawned: false, anomalyCell: null, state };
+  }
+  const [row, col] = emptyCells[Math.floor(rng() * emptyCells.length)];
+  const anomalyCell = { row, col, ttl };
+  return {
+    spawned: true,
+    anomalyCell,
+    state: {
+      ...state,
+      anomalyCell,
+    },
   };
 }
 

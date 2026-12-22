@@ -64,9 +64,13 @@ import {
 import { resolvePointerTarget } from './game/placementSnap';
 import { pickRandomAstronomyName } from './game/astronomyNames';
 import {
+  applyDailyTurnDynamics,
   buildShareSummary,
   computeDailyStreak,
+  createDailyEventRng,
+  createDailyInitialState,
   getDailyChallengeInfo,
+  getDailyModifierTags,
   loadDailyBest,
   loadDailyHistory,
   recordDailyHistoryEntry,
@@ -493,6 +497,7 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
   const playerNameRef = useRef(playerName);
   playerNameRef.current = playerName;
   const rngRef = useRef<() => number>(Math.random);
+  const dailyEventRngRef = useRef<() => number>(Math.random);
   const cpuRngRef = useRef<() => number>(Math.random);
   const fxTimerRef = useRef<number | null>(null);
   const bannerTimerRef = useRef<number | null>(null);
@@ -1520,6 +1525,7 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
 
       let finalState = result.state;
       let adventureDynamicBanner: string | null = null;
+      let dynamicBannerTone: BannerTone = 'super';
       let fxMergedCells = result.mergedCells;
       let fxMergingTiles = result.mergingTiles;
       let fxExplosions = result.explosions;
@@ -1660,6 +1666,27 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
             disableHold: true,
           };
         }
+      } else if (activeMode === 'daily') {
+        const dailyDyn = applyDailyTurnDynamics(finalState, dailyInfo, dailyEventRngRef.current);
+        finalState = dailyDyn.state;
+        if (dailyDyn.banner) {
+          adventureDynamicBanner = dailyDyn.banner;
+          dynamicBannerTone = dailyDyn.bannerTone;
+        }
+        const grav = dailyDyn.gravityResult;
+        if (
+          grav &&
+          (grav.pointsGained > 0 || grav.explosions.length > 0 || grav.mergedCells.length > 0)
+        ) {
+          fxMergedCells = [...fxMergedCells, ...grav.mergedCells];
+          fxMergingTiles = [...fxMergingTiles, ...grav.mergingTiles];
+          fxExplosions = [...fxExplosions, ...grav.explosions];
+          fxConstellations = [...fxConstellations, ...grav.constellations];
+          fxPointsGained += grav.pointsGained;
+          fxStarsCreated += grav.starsCreated;
+          fxChainCount += grav.chainCount;
+          fxAnomalyTriggered = fxAnomalyTriggered || grav.anomalyTriggered;
+        }
       }
 
       let compCounterBanner: string | null = null;
@@ -1675,11 +1702,11 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
         }
       }
 
-      if (result.pointsGained > 0) {
+      if (fxPointsGained > 0) {
         const moveNum = finalState.moves;
         setBestMove((prev) =>
-          !prev || result.pointsGained > prev.points
-            ? { points: result.pointsGained, move: moveNum }
+          !prev || fxPointsGained > prev.points
+            ? { points: fxPointsGained, move: moveNum }
             : prev,
         );
       }
@@ -1694,7 +1721,7 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
 
       {
         const statsMode = resolveStatsMode(activeMode, Boolean(finalState.hardMode));
-        const hyperAdded = result.explosions.filter((e) => e.isHypernova).length;
+        const hyperAdded = fxExplosions.filter((e) => e.isHypernova).length;
         const stageId = activeMode === 'adventure' ? activeStage?.id : undefined;
         recordMoveInActiveRun({
           mode: statsMode,
@@ -1703,8 +1730,8 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
           score: finalState.score,
           supernovas: finalState.supernovas,
           hypernovasAdded: hyperAdded,
-          constellationsAdded: result.constellations.length,
-          chainCount: result.chainCount,
+          constellationsAdded: fxConstellations.length,
+          chainCount: fxChainCount,
         });
 
         if (activeMode === 'adventure' && activeStage) {
@@ -1805,7 +1832,7 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
           ...prev,
           bannerSeq: prev.bannerSeq + 1,
           lastBanner: adventureDynamicBanner,
-          bannerTone: 'super',
+          bannerTone: dynamicBannerTone,
         }));
         if (bannerTimerRef.current !== null) {
           window.clearTimeout(bannerTimerRef.current);
@@ -2265,12 +2292,14 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
     closeSocket();
     beginPendingRun('daily');
     const seeded = createSeededRng(dailyInfo.seed);
+    const eventRng = createDailyEventRng(dailyInfo.seed);
     rngRef.current = seeded;
+    dailyEventRngRef.current = eventRng;
     setCompEndsAt(null);
     setCompSecondsLeft(null);
     setShareCopied(false);
     setActiveMode('daily');
-    setGameState(createInitialState(seeded));
+    setGameState(createDailyInitialState(dailyInfo, seeded, eventRng));
     setBeatRecordThisRun(false);
     setCursorPos(null);
     setFx(EMPTY_FX);
@@ -2281,6 +2310,10 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
       isDaily: activeMode === 'daily',
       hardMode: Boolean(gameState.hardMode),
       dayNumber: dailyInfo.dayNumber,
+      phenomenonLabel:
+        activeMode === 'daily'
+          ? `${dailyInfo.phenomenon.icon} ${dailyInfo.phenomenon.name}`
+          : undefined,
       score: gameState.score,
       supernovas: gameState.supernovas,
       moves: gameState.moves,
@@ -2737,7 +2770,11 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
   const isDouble = gameState.currentPiece.kind === 'double';
   const starSystem = getStarSystemForSupernovas(gameState.supernovas);
   const activeSectorId =
-    activeMode === 'adventure' && activeStage ? activeStage.sectorId : starSystem.id;
+    activeMode === 'adventure' && activeStage
+      ? activeStage.sectorId
+      : activeMode === 'daily'
+        ? dailyInfo.phenomenon.sectorId
+        : starSystem.id;
   const adventureEval =
     activeMode === 'adventure' && activeStage
       ? evaluateStageObjective(activeStage.objective, gameState, adventureMetrics)
@@ -3102,21 +3139,39 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
         )}
 
         {activeMode === 'daily' && (
-          <section className="status-strip daily-strip" aria-live="polite">
-            <span className="daily-badge">
-              ✦ Diário #{dailyInfo.dayNumber}
-              {dailyStreak > 0 ? ` • 🔥${dailyStreak}d` : ''}
-            </span>
-            <span className="daily-best">
-              Melhor: <strong>{dailyBest}</strong>
-            </span>
-            <button
-              type="button"
-              className="daily-rank-btn"
-              onClick={() => setDailyModalOpen(true)}
-            >
-              🏆 Top 10
-            </button>
+          <section
+            className="status-strip daily-strip"
+            aria-live="polite"
+            title={dailyInfo.phenomenon.description}
+          >
+            <div className="daily-strip-top">
+              <span className="daily-badge">
+                ✦ Diário #{dailyInfo.dayNumber}
+                {dailyStreak > 0 ? ` • 🔥${dailyStreak}d` : ''}
+              </span>
+              <span className="daily-best">
+                Melhor: <strong>{dailyBest.toLocaleString('pt-BR')}</strong>
+              </span>
+              <button
+                type="button"
+                className="daily-rank-btn"
+                onClick={() => setDailyModalOpen(true)}
+              >
+                🏆 Top 10
+              </button>
+            </div>
+            <div className="daily-strip-bottom">
+              <span className="daily-phenomenon-title">
+                {dailyInfo.phenomenon.icon} {dailyInfo.phenomenon.name}
+              </span>
+              <div className="daily-strip-tags">
+                {getDailyModifierTags(dailyInfo, gameState.moves).map((tag) => (
+                  <span key={tag} className="adventure-mod-tag">
+                    {tag}
+                  </span>
+                ))}
+              </div>
+            </div>
           </section>
         )}
 
