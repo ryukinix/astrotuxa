@@ -3543,6 +3543,15 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
         <footer className="action-bar">
           <div className="stats-inline">
             <span>💥×<strong>{gameState.supernovas}</strong></span>
+            <a
+              className="feedback-inline-link"
+              href="https://chat.manoel.dev"
+              target="_blank"
+              rel="noopener noreferrer"
+              title="Enviar feedback sobre o AstroTuxa em chat.manoel.dev"
+            >
+              💬 Feedback
+            </a>
           </div>
 
           <div className="action-buttons">
