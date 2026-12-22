@@ -423,53 +423,11 @@ export function isGameOver(board, piece) {
 }
 
 /**
- * Collect the continuous horizontal and vertical runs of `value` passing through `(jr, jc)`,
- * stopping at any cell locked by a competitive Constellation Lock.
- */
-function getCrossAt(board, jr, jc, value, lockedSet = null) {
-  if (lockedSet && lockedSet.has(`${jr},${jc}`)) return [];
-  const matched = new Map();
-  matched.set(`${jr},${jc}`, { row: jr, col: jc });
-
-  for (
-    let c = jc - 1;
-    c >= 0 && board[jr][c]?.value === value && (!lockedSet || !lockedSet.has(`${jr},${c}`));
-    c--
-  ) {
-    matched.set(`${jr},${c}`, { row: jr, col: c });
-  }
-  for (
-    let c = jc + 1;
-    c < GRID_SIZE && board[jr][c]?.value === value && (!lockedSet || !lockedSet.has(`${jr},${c}`));
-    c++
-  ) {
-    matched.set(`${jr},${c}`, { row: jr, col: c });
-  }
-  for (
-    let r = jr - 1;
-    r >= 0 && board[r][jc]?.value === value && (!lockedSet || !lockedSet.has(`${r},${jc}`));
-    r--
-  ) {
-    matched.set(`${r},${jc}`, { row: r, col: jc });
-  }
-  for (
-    let r = jr + 1;
-    r < GRID_SIZE && board[r][jc]?.value === value && (!lockedSet || !lockedSet.has(`${r},${jc}`));
-    r++
-  ) {
-    matched.set(`${r},${jc}`, { row: r, col: jc });
-  }
-
-  return Array.from(matched.values());
-}
-
-/**
- * Find the largest continuous straight-line, L-shape, T-shape, or cross (+) grouping
- * of equal `value` tiles containing the pivot `(row, col)`.
- * Every tile in the returned grouping lies on an unbroken horizontal or vertical run
- * intersecting at a single junction cell (either the pivot itself or on the pivot's
- * horizontal/vertical run). Locked cells cannot participate in merges.
- * Returns [] if fewer than MIN_ALIGN_COUNT (3) tiles match.
+ * Find all orthogonally connected tiles (up, down, left, right) of equal `value`
+ * reachable from the pivot `(row, col)` via BFS (flood fill).
+ * Covers straight lines, L, T, cross (+), 2x2 squares, S/Z zig-zags, U-shapes, and
+ * compound blocks in one unified rule. Locked cells cannot participate in merges.
+ * Returns [] if fewer than MIN_ALIGN_COUNT (3) tiles are connected.
  */
 export function findAlignedLineCells(board, row, col, value, lockedCells = []) {
   if (board[row]?.[col]?.value !== value) return [];
@@ -479,21 +437,31 @@ export function findAlignedLineCells(board, row, col, value, lockedCells = []) {
       : null;
   if (lockedSet && lockedSet.has(`${row},${col}`)) return [];
 
-  // Start with the cross centered directly on the pivot (preferred on ties).
-  const pivotCross = getCrossAt(board, row, col, value, lockedSet);
-  let best = pivotCross;
+  const visited = new Set([`${row},${col}`]);
+  const matched = [{ row, col }];
+  const dirs = [
+    [-1, 0],
+    [1, 0],
+    [0, -1],
+    [0, 1],
+  ];
 
-  // Also check junctions along the pivot's continuous horizontal & vertical runs
-  // so L-shapes and T-shapes work regardless of which tip/corner was placed last.
-  for (const candidate of pivotCross) {
-    if (candidate.row === row && candidate.col === col) continue;
-    const cross = getCrossAt(board, candidate.row, candidate.col, value, lockedSet);
-    if (cross.length > best.length) {
-      best = cross;
+  for (let i = 0; i < matched.length; i++) {
+    const cur = matched[i];
+    for (const [dr, dc] of dirs) {
+      const nr = cur.row + dr;
+      const nc = cur.col + dc;
+      if (nr < 0 || nr >= GRID_SIZE || nc < 0 || nc >= GRID_SIZE) continue;
+      const key = `${nr},${nc}`;
+      if (visited.has(key)) continue;
+      if (lockedSet && lockedSet.has(key)) continue;
+      if (board[nr][nc]?.value !== value) continue;
+      visited.add(key);
+      matched.push({ row: nr, col: nc });
     }
   }
 
-  return best.length >= MIN_ALIGN_COUNT ? best : [];
+  return matched.length >= MIN_ALIGN_COUNT ? matched : [];
 }
 
 /**

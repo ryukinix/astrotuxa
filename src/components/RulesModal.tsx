@@ -44,9 +44,10 @@ export const RulesModal: React.FC<RulesModalProps> = ({
             <strong>6×6</strong>. Toque na peça dupla (ou tecla <code>R</code> / scroll) para girar.
           </li>
           <li>
-            <strong>Aglutinação 3+ & Constelações:</strong> alinhe <strong>3+</strong> peças iguais
-            em reta, <strong>L</strong>, <strong>T</strong> ou <strong>Cruz</strong> para evoluir no
-            pivô (<code>1→…→6→★</code>). Grupos de <strong>4 peças = ×1,5</strong> e{' '}
+            <strong>Aglutinação 3+ &amp; Constelações:</strong> conecte <strong>3+</strong> peças
+            iguais na horizontal/vertical (reta, <strong>L</strong>, <strong>T</strong>,{' '}
+            <strong>Cruz</strong>, <strong>Quadrado 2×2</strong> ou <strong>S/Z</strong>) para
+            evoluir no pivô (<code>1→…→6→★</code>). Grupos de <strong>4 peças = ×1,5</strong> e{' '}
             <strong>5+ peças = ×2</strong>!
           </li>
           <li>

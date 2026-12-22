@@ -187,19 +187,46 @@ describe('AstroTuxa 6x6 single & double cursor placement engine', () => {
     expect(res.state.board[5][5]?.value).toBe(3);
   });
 
-  it('merges continuous L-shape and T-shape through the pivot, without pulling zig-zag/non-aligned tiles', () => {
-    // 3-tile L-shape centered on pivot (2,2): (2,3)=1 and (3,2)=1, plus non-aligned diagonal (3,3)=1
-    const gridL = Array.from({ length: 6 }, () => Array<number | null>(6).fill(null));
-    gridL[2][3] = 1;
-    gridL[3][2] = 1;
-    gridL[3][3] = 1; // NOT continuously aligned with pivot (2,2) -> must remain untouched!
-    const resL = placeTile(makeState(gridL, single(1), single(1)), 2, 2, () => 0.9);
-    expect(resL.placed).toBe(true);
-    expect(resL.state.board[2][3]).toBeNull();
-    expect(resL.state.board[3][2]).toBeNull();
-    expect(resL.state.board[2][2]?.value).toBe(2);
-    expect(resL.state.board[3][3]?.value).toBe(1); // diagonal corner was NOT merged
-    expect(resL.mergePoints).toBe(3);
+  it('merges any 3+ orthogonally connected group (2x2 square, L, T, S/Z, U), without merging diagonals', () => {
+    // 2x2 square centered on pivot (2,2): (2,3)=1, (3,2)=1, (3,3)=1 -> all 4 merge into (2,2)!
+    const gridSquare = Array.from({ length: 6 }, () => Array<number | null>(6).fill(null));
+    gridSquare[2][3] = 1;
+    gridSquare[3][2] = 1;
+    gridSquare[3][3] = 1;
+    const resSquare = placeTile(makeState(gridSquare, single(1), single(1)), 2, 2, () => 0.9);
+    expect(resSquare.placed).toBe(true);
+    expect(resSquare.state.board[2][3]).toBeNull();
+    expect(resSquare.state.board[3][2]).toBeNull();
+    expect(resSquare.state.board[3][3]).toBeNull();
+    expect(resSquare.state.board[2][2]?.value).toBe(2);
+    expect(resSquare.constellations.length).toBe(1);
+    expect(resSquare.constellations[0].multiplier).toBe(1.5);
+    expect(resSquare.mergePoints).toBe(6); // 4 * 1 * 1.5
+
+    // S/Z zig-zag (4 tiles): (1,0)=2, (1,1)=2, (2,2)=2, placing 2 at (2,1) -> all 4 merge!
+    const gridZig = Array.from({ length: 6 }, () => Array<number | null>(6).fill(null));
+    gridZig[1][0] = 2;
+    gridZig[1][1] = 2;
+    gridZig[2][2] = 2;
+    const resZig = placeTile(makeState(gridZig, single(2), single(1)), 2, 1, () => 0.9);
+    expect(resZig.placed).toBe(true);
+    expect(resZig.state.board[1][0]).toBeNull();
+    expect(resZig.state.board[1][1]).toBeNull();
+    expect(resZig.state.board[2][2]).toBeNull();
+    expect(resZig.state.board[2][1]?.value).toBe(3);
+    expect(resZig.constellations.length).toBe(1);
+    expect(resZig.mergePoints).toBe(12); // 4 * 2 * 1.5
+
+    // Pure diagonal: (0,0)=2, (2,2)=2, placing 2 at (1,1) -> NO merge!
+    const gridDiag = Array.from({ length: 6 }, () => Array<number | null>(6).fill(null));
+    gridDiag[0][0] = 2;
+    gridDiag[2][2] = 2;
+    const resDiag = placeTile(makeState(gridDiag, single(2), single(1)), 1, 1, () => 0.9);
+    expect(resDiag.placed).toBe(true);
+    expect(resDiag.mergedCells).toHaveLength(0);
+    expect(resDiag.state.board[0][0]?.value).toBe(2);
+    expect(resDiag.state.board[1][1]?.value).toBe(2);
+    expect(resDiag.state.board[2][2]?.value).toBe(2);
 
     // 4-tile T-shape centered on pivot (2,2): (2,1)=2, (2,3)=2, (3,2)=2
     const gridT = Array.from({ length: 6 }, () => Array<number | null>(6).fill(null));
