@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  DEFAULT_COMP_ATTACKS,
   GRID_SIZE,
   applyGravityDown,
   clearOneDebrisTile,
@@ -8,8 +9,10 @@ import {
   injectDebrisTile,
   placeTile,
   rotatePiece,
+  sanitizeCompAttacks,
   swapHoldPiece,
   type CellCoord,
+  type CompAttackOptions,
   type ConstellationEvent,
   type CursorPiece,
   type GameState,
@@ -18,6 +21,8 @@ import {
   type SupernovaEvent,
 } from '../shared/engine.mjs';
 import {
+  applyIncomingCompAttack,
+  buildOutgoingCompAttacks,
   deserializeBoard,
   getWebSocketUrl,
   serializeBoard,
@@ -420,6 +425,10 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
   const [mpModalOpen, setMpModalOpen] = useState(false);
   const [mpModalMode, setMpModalMode] = useState<MultiplayerMode>('comp');
   const [compFormat, setCompFormat] = useState<CompFormat>('survival');
+  const [compAttacks, setCompAttacks] = useState<CompAttackOptions>(() => ({
+    ...DEFAULT_COMP_ATTACKS,
+  }));
+  const activeCompAttacksRef = useRef<CompAttackOptions>({ ...DEFAULT_COMP_ATTACKS });
   const [isSpectator, setIsSpectator] = useState(false);
   const isSpectatorRef = useRef(false);
   isSpectatorRef.current = isSpectator;
@@ -836,6 +845,7 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
             setOnlineTurn(msg.turnIndex);
           } else {
             beginPendingRun('comp-online');
+            activeCompAttacksRef.current = sanitizeCompAttacks(msg.compAttacks);
             const seeded = msg.seed ? createSeededRng(msg.seed) : Math.random;
             rngRef.current = seeded;
             setCompFormat(msg.compFormat === 'blitz' ? 'blitz' : 'survival');
@@ -890,6 +900,7 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
               setOnlineTurn(msg.turnIndex);
             }
           } else {
+            activeCompAttacksRef.current = sanitizeCompAttacks(msg.compAttacks);
             setCompFormat(msg.compFormat === 'blitz' ? 'blitz' : 'survival');
             setCompEndsAt(msg.endsAt ?? null);
             setCompSecondsLeft(
@@ -1038,16 +1049,18 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
                   gameOver: nextState.gameOver,
                   lastEvent: 'Recebeu detrito!',
                   board: serializeBoard(nextState.board),
+                  attacksHandled: true,
                 }),
               );
             }
             return nextState;
           });
           playMoveSound(mutedRef.current);
+          triggerHaptic('danger');
           setFx((prev) => ({
             ...prev,
             bannerSeq: prev.bannerSeq + 1,
-            lastBanner: `☄️ Supernova de ${msg.fromName}! +1 bloco`,
+            lastBanner: `☄️ Supernova de ${msg.fromName}! +1 detrito`,
             bannerTone: 'super',
           }));
           if (bannerTimerRef.current !== null) {
@@ -1056,6 +1069,50 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
           bannerTimerRef.current = window.setTimeout(() => {
             setFx((prev) => ({ ...prev, lastBanner: null }));
           }, 2600);
+          return;
+        }
+
+        if (msg.type === 'comp_attack') {
+          let bannerText: string | null = null;
+          setGameState((prev) => {
+            const applied = applyIncomingCompAttack(prev, msg.attack, rngRef.current);
+            if (!applied.changed) return prev;
+            bannerText = applied.formatBanner(msg.fromName);
+            if (ws.readyState === WebSocket.OPEN) {
+              ws.send(
+                JSON.stringify({
+                  type: 'comp_progress',
+                  score: applied.state.score,
+                  supernovas: applied.state.supernovas,
+                  moves: applied.state.moves,
+                  gameOver: applied.state.gameOver,
+                  lastEvent: applied.eventLabel,
+                  board: serializeBoard(applied.state.board),
+                  attacksHandled: true,
+                }),
+              );
+            }
+            return applied.state;
+          });
+          playMoveSound(mutedRef.current);
+          triggerHaptic('danger');
+          const resolvedBanner =
+            bannerText ??
+            applyIncomingCompAttack(gameStateRef.current, msg.attack, () => 0.5).formatBanner(
+              msg.fromName,
+            );
+          setFx((prev) => ({
+            ...prev,
+            bannerSeq: prev.bannerSeq + 1,
+            lastBanner: resolvedBanner,
+            bannerTone: 'super',
+          }));
+          if (bannerTimerRef.current !== null) {
+            window.clearTimeout(bannerTimerRef.current);
+          }
+          bannerTimerRef.current = window.setTimeout(() => {
+            setFx((prev) => ({ ...prev, lastBanner: null }));
+          }, 2800);
           return;
         }
 
@@ -1555,16 +1612,18 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
         triggerHaptic('danger');
       }
 
-      if (activeMode === 'vs-cpu' && result.explosions.length > 0) {
-        setCpuOpponentState((prevCpu) => {
-          if (!prevCpu || prevCpu.gameOver) return prevCpu;
-          let updated = prevCpu;
-          for (let i = 0; i < result.explosions.length; i++) {
-            const disrupted = injectDebrisTile(updated, cpuRngRef.current);
-            updated = disrupted.state;
-          }
-          return updated;
-        });
+      if (activeMode === 'vs-cpu') {
+        const outgoing = buildOutgoingCompAttacks(result, activeCompAttacksRef.current);
+        if (outgoing.length > 0) {
+          setCpuOpponentState((prevCpu) => {
+            if (!prevCpu || prevCpu.gameOver) return prevCpu;
+            let updated = prevCpu;
+            for (const attack of outgoing) {
+              updated = applyIncomingCompAttack(updated, attack, cpuRngRef.current).state;
+            }
+            return updated;
+          });
+        }
       }
 
       if (activeMode === 'coop-local') {
@@ -1574,24 +1633,39 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
       if (activeMode === 'comp-online' && wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
         const lastEvent =
           result.explosions.length > 0
-            ? `Supernova +${result.explosionPoints}`
-            : result.starsCreated > 0
-              ? 'Formou ★!'
-              : result.chainCount >= 2
-                ? `Combo ×${result.chainCount}!`
-                : null;
+            ? result.hypernovasCount > 0
+              ? `Hypernova +${result.explosionPoints}`
+              : `Supernova +${result.explosionPoints}`
+            : result.constellations.length > 0
+              ? `Constelação ×${Math.max(...result.constellations.map((c) => c.multiplier))}!`
+              : result.starsCreated > 0
+                ? 'Formou ★!'
+                : result.chainCount >= 2
+                  ? `Combo ×${result.chainCount}!`
+                  : null;
 
         wsRef.current.send(
           JSON.stringify({
             type: 'comp_progress',
-            score: result.state.score,
-            supernovas: result.state.supernovas,
-            moves: result.state.moves,
-            gameOver: result.state.gameOver,
+            score: finalState.score,
+            supernovas: finalState.supernovas,
+            moves: finalState.moves,
+            gameOver: finalState.gameOver,
             lastEvent,
-            board: serializeBoard(result.state.board),
+            board: serializeBoard(finalState.board),
+            attacksHandled: true,
           }),
         );
+
+        const outgoing = buildOutgoingCompAttacks(result, activeCompAttacksRef.current);
+        for (const attack of outgoing) {
+          wsRef.current.send(
+            JSON.stringify({
+              type: 'comp_attack',
+              attack,
+            }),
+          );
+        }
       }
     },
     [
@@ -1608,7 +1682,15 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
   );
 
   const handleHold = useCallback(() => {
-    if (mpModalOpen || rulesOpen || gameState.gameOver || gameState.disableHold) return;
+    if (
+      mpModalOpen ||
+      rulesOpen ||
+      gameState.gameOver ||
+      gameState.disableHold ||
+      (gameState.holdLockedTurns ?? 0) > 0
+    ) {
+      return;
+    }
     if (activeMode === 'coop-online') {
       if (onlineTurn !== mySlot || peerNotice) return;
       if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
@@ -1874,21 +1956,38 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
                 : null;
         if (ev) setCpuLastEvent(ev);
 
-        if (res.explosions.length > 0) {
+        const cpuAttacks = buildOutgoingCompAttacks(res, activeCompAttacksRef.current);
+        if (cpuAttacks.length > 0) {
+          let lastBannerText: string | null = null;
           setGameState((prevPlayer) => {
             if (prevPlayer.gameOver) return prevPlayer;
             let updated = prevPlayer;
-            for (let i = 0; i < res.explosions.length; i++) {
-              updated = injectDebrisTile(updated, rngRef.current).state;
+            for (const attack of cpuAttacks) {
+              const applied = applyIncomingCompAttack(updated, attack, rngRef.current);
+              if (applied.changed) {
+                updated = applied.state;
+                lastBannerText = applied.formatBanner(CPU_DIFFICULTY_LABEL[cpuDifficulty]);
+              }
             }
             return updated;
           });
+          const resolvedBanner =
+            lastBannerText ??
+            applyIncomingCompAttack(gameStateRef.current, cpuAttacks[0], () => 0.5).formatBanner(
+              CPU_DIFFICULTY_LABEL[cpuDifficulty],
+            );
           setFx((prev) => ({
             ...prev,
             bannerSeq: prev.bannerSeq + 1,
-            lastBanner: `☄️ ${CPU_DIFFICULTY_LABEL[cpuDifficulty]} enviou detrito!`,
+            lastBanner: resolvedBanner,
             bannerTone: 'super',
           }));
+          if (bannerTimerRef.current !== null) {
+            window.clearTimeout(bannerTimerRef.current);
+          }
+          bannerTimerRef.current = window.setTimeout(() => {
+            setFx((prev) => ({ ...prev, lastBanner: null }));
+          }, 2800);
           triggerHaptic('danger');
         }
       } else if (action.type === 'hold') {
@@ -1986,6 +2085,7 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
     mode: CpuModeType;
     difficulty: CpuDifficulty;
     compFormat: CompFormat;
+    compAttacks: CompAttackOptions;
     hardMode: boolean;
     speedMs: number;
   }) => {
@@ -1995,6 +2095,7 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
     setCpuAutoSpeedMs(config.speedMs);
     setCpuAutoPaused(false);
     setCompFormat(config.compFormat);
+    activeCompAttacksRef.current = sanitizeCompAttacks(config.compAttacks);
     setShareCopied(false);
     setBeatRecordThisRun(false);
     setCursorPos(null);
@@ -2067,16 +2168,23 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
     setFx(EMPTY_FX);
   };
 
-  const handleCreateRoom = (mode: MultiplayerMode, format: CompFormat, useHard: boolean) => {
+  const handleCreateRoom = (
+    mode: MultiplayerMode,
+    format: CompFormat,
+    useHard: boolean,
+    attacks: CompAttackOptions,
+  ) => {
     const cleanName = playerName.trim() || pickRandomAstronomyName();
     setPlayerName(cleanName);
     savePlayerName(cleanName);
+    activeCompAttacksRef.current = sanitizeCompAttacks(attacks);
     ensureSocket(() => {
       wsRef.current?.send(
         JSON.stringify({
           type: 'create_room',
           mode,
           compFormat: format,
+          compAttacks: attacks,
           hardMode: useHard,
           name: cleanName,
         }),
@@ -2141,6 +2249,7 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
         mode: activeMode,
         difficulty: cpuDifficulty,
         compFormat,
+        compAttacks: activeCompAttacksRef.current,
         hardMode: Boolean(gameState.hardMode),
         speedMs: cpuAutoSpeedMs,
       });
@@ -3023,6 +3132,7 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
             <BoardView
               board={peekingOpponent && opponentBoard ? opponentBoard : gameState.board}
               blockedCells={peekingOpponent ? [] : gameState.blockedCells}
+              lockedCells={peekingOpponent ? [] : gameState.lockedCells}
               anomalyCell={peekingOpponent ? null : gameState.anomalyCell}
               boardGridRef={boardGridRef}
               currentPiece={gameState.currentPiece}
@@ -3048,21 +3158,33 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
           <button
             ref={orbitBtnRef}
             type="button"
-            className={`tactical-slot orbit-btn ${gameState.disableHold ? 'is-used' : ''} ${
-              orbitDropHover ? 'is-drop-target' : ''
-            }`}
+            className={`tactical-slot orbit-btn ${
+              gameState.disableHold || (gameState.holdLockedTurns ?? 0) > 0 ? 'is-used' : ''
+            } ${orbitDropHover ? 'is-drop-target' : ''}`}
             onClick={handleHold}
-            disabled={boardDisabled || Boolean(gameState.disableHold)}
+            disabled={
+              boardDisabled ||
+              Boolean(gameState.disableHold) ||
+              (gameState.holdLockedTurns ?? 0) > 0
+            }
             title={
               gameState.disableHold
                 ? 'Órbita bloqueada nesta fase'
-                : 'Órbita: guardar ou trocar a peça atual a qualquer momento (clique, arraste ou tecla H)'
+                : (gameState.holdLockedTurns ?? 0) > 0
+                  ? `Órbita travada por ataque (${gameState.holdLockedTurns} turnos)`
+                  : 'Órbita: guardar ou trocar a peça atual a qualquer momento (clique, arraste ou tecla H)'
             }
             aria-label="Órbita: guardar ou trocar peça"
           >
-            <span className="cursor-tag">{gameState.disableHold ? 'TRAVADA' : 'ÓRBITA'}</span>
+            <span className="cursor-tag">
+              {gameState.disableHold
+                ? 'TRAVADA'
+                : (gameState.holdLockedTurns ?? 0) > 0
+                  ? `TRAV. ${gameState.holdLockedTurns}T`
+                  : 'ÓRBITA'}
+            </span>
             <div className="cursor-next-stage">
-              {gameState.disableHold ? (
+              {gameState.disableHold || (gameState.holdLockedTurns ?? 0) > 0 ? (
                 <span className="orbit-empty" aria-hidden="true">🔒</span>
               ) : gameState.heldPiece ? (
                 <CursorPiecePreview piece={gameState.heldPiece} compact />
@@ -3181,6 +3303,7 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
         open={mpModalOpen}
         mode={mpModalMode}
         compFormat={compFormat}
+        compAttacks={compAttacks}
         roomHardMode={roomHardMode}
         playerName={playerName}
         initialJoinCode={initialJoinCode}
@@ -3190,13 +3313,14 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
         connecting={connecting}
         onChangeName={handleNameChange}
         onChangeCompFormat={setCompFormat}
+        onChangeCompAttacks={setCompAttacks}
         onChangeRoomHardMode={setRoomHardMode}
-        onCreateRoom={(mode, format, hard) =>
+        onCreateRoom={(mode, format, hard, attacks) =>
           confirmIfInProgress(
             'Criar sala online?',
             'Você tem uma partida em andamento. Deseja sair dela para criar uma sala?',
             'Criar sala',
-            () => handleCreateRoom(mode, format, hard),
+            () => handleCreateRoom(mode, format, hard, attacks),
           )
         }
         onJoinRoom={(code) =>

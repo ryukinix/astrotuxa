@@ -78,6 +78,65 @@ export function isBlockedCell(row, col, blockedCells = []) {
 }
 
 /**
+ * Return true if `(row, col)` currently has an active competitive lock (`turns > 0`).
+ */
+export function isLockedCell(row, col, lockedCells = []) {
+  return (
+    Array.isArray(lockedCells) &&
+    lockedCells.some((c) => c.row === row && c.col === col && c.turns > 0)
+  );
+}
+
+/**
+ * Combine permanent blocked craters with active temporary locked cells for placement checks.
+ */
+function combineBlockedAndLocked(blockedCells = [], lockedCells = []) {
+  if (!Array.isArray(lockedCells) || lockedCells.length === 0) return blockedCells;
+  const activeLocked = lockedCells.filter((c) => c.turns > 0);
+  if (activeLocked.length === 0) return blockedCells;
+  return [...blockedCells, ...activeLocked];
+}
+
+/**
+ * Default competitive attack configuration (all attacks enabled by default).
+ */
+export const DEFAULT_COMP_ATTACKS = {
+  supernovaDebris: true,
+  constellationLock: true,
+  hypernovaGravity: true,
+  overdriveOrbitLock: true,
+};
+
+/**
+ * Normalize an incoming competitive attack configuration object.
+ */
+export function sanitizeCompAttacks(raw) {
+  if (!raw || typeof raw !== 'object') {
+    return { ...DEFAULT_COMP_ATTACKS };
+  }
+  return {
+    supernovaDebris:
+      raw.supernovaDebris === undefined ? true : Boolean(raw.supernovaDebris),
+    constellationLock:
+      raw.constellationLock === undefined ? true : Boolean(raw.constellationLock),
+    hypernovaGravity:
+      raw.hypernovaGravity === undefined ? true : Boolean(raw.hypernovaGravity),
+    overdriveOrbitLock:
+      raw.overdriveOrbitLock === undefined ? true : Boolean(raw.overdriveOrbitLock),
+  };
+}
+
+/**
+ * Compute how many turns a Constellation Lock freezes target cells based on constellation size.
+ * 4 tiles -> 2 turns, 5 tiles -> 3 turns, 6+ tiles -> 4 turns.
+ */
+export function getConstellationLockTurns(cellCount) {
+  if (cellCount >= 6) return 4;
+  if (cellCount >= 5) return 3;
+  return 2;
+}
+
+/**
  * List all empty, non-blocked [row, col] coordinates on the board.
  */
 export function getEmptyCells(board, blockedCells = []) {
@@ -325,7 +384,9 @@ export function createInitialState(rng = Math.random, options = {}) {
     holdUsedThisTurn: false,
     hardMode,
     disableHold,
+    holdLockedTurns: 0,
     blockedCells,
+    lockedCells: [],
     score: 0,
     moves: 0,
     supernovas: 0,
@@ -341,9 +402,10 @@ export function createInitialState(rng = Math.random, options = {}) {
  */
 export function hasAnyLegalAction(state) {
   const hardMode = Boolean(state.hardMode);
-  const blocked = state.blockedCells ?? [];
+  const blocked = combineBlockedAndLocked(state.blockedCells ?? [], state.lockedCells ?? []);
   if (canPlacePieceAnywhere(state.board, state.currentPiece, hardMode, blocked)) return true;
-  if (!state.disableHold) {
+  const holdBlocked = Boolean(state.disableHold) || (state.holdLockedTurns ?? 0) > 0;
+  if (!holdBlocked) {
     const candidate = state.heldPiece ?? state.nextPiece;
     if (candidate && canPlacePieceAnywhere(state.board, candidate, hardMode, blocked)) return true;
   }
@@ -361,22 +423,40 @@ export function isGameOver(board, piece) {
 }
 
 /**
- * Collect the continuous horizontal and vertical runs of `value` passing through `(jr, jc)`.
+ * Collect the continuous horizontal and vertical runs of `value` passing through `(jr, jc)`,
+ * stopping at any cell locked by a competitive Constellation Lock.
  */
-function getCrossAt(board, jr, jc, value) {
+function getCrossAt(board, jr, jc, value, lockedSet = null) {
+  if (lockedSet && lockedSet.has(`${jr},${jc}`)) return [];
   const matched = new Map();
   matched.set(`${jr},${jc}`, { row: jr, col: jc });
 
-  for (let c = jc - 1; c >= 0 && board[jr][c]?.value === value; c--) {
+  for (
+    let c = jc - 1;
+    c >= 0 && board[jr][c]?.value === value && (!lockedSet || !lockedSet.has(`${jr},${c}`));
+    c--
+  ) {
     matched.set(`${jr},${c}`, { row: jr, col: c });
   }
-  for (let c = jc + 1; c < GRID_SIZE && board[jr][c]?.value === value; c++) {
+  for (
+    let c = jc + 1;
+    c < GRID_SIZE && board[jr][c]?.value === value && (!lockedSet || !lockedSet.has(`${jr},${c}`));
+    c++
+  ) {
     matched.set(`${jr},${c}`, { row: jr, col: c });
   }
-  for (let r = jr - 1; r >= 0 && board[r][jc]?.value === value; r--) {
+  for (
+    let r = jr - 1;
+    r >= 0 && board[r][jc]?.value === value && (!lockedSet || !lockedSet.has(`${r},${jc}`));
+    r--
+  ) {
     matched.set(`${r},${jc}`, { row: r, col: jc });
   }
-  for (let r = jr + 1; r < GRID_SIZE && board[r][jc]?.value === value; r++) {
+  for (
+    let r = jr + 1;
+    r < GRID_SIZE && board[r][jc]?.value === value && (!lockedSet || !lockedSet.has(`${r},${jc}`));
+    r++
+  ) {
     matched.set(`${r},${jc}`, { row: r, col: jc });
   }
 
@@ -388,20 +468,26 @@ function getCrossAt(board, jr, jc, value) {
  * of equal `value` tiles containing the pivot `(row, col)`.
  * Every tile in the returned grouping lies on an unbroken horizontal or vertical run
  * intersecting at a single junction cell (either the pivot itself or on the pivot's
- * horizontal/vertical run). Returns [] if fewer than MIN_ALIGN_COUNT (3) tiles match.
+ * horizontal/vertical run). Locked cells cannot participate in merges.
+ * Returns [] if fewer than MIN_ALIGN_COUNT (3) tiles match.
  */
-export function findAlignedLineCells(board, row, col, value) {
+export function findAlignedLineCells(board, row, col, value, lockedCells = []) {
   if (board[row]?.[col]?.value !== value) return [];
+  const lockedSet =
+    Array.isArray(lockedCells) && lockedCells.length > 0
+      ? new Set(lockedCells.filter((c) => c.turns > 0).map((c) => `${c.row},${c.col}`))
+      : null;
+  if (lockedSet && lockedSet.has(`${row},${col}`)) return [];
 
   // Start with the cross centered directly on the pivot (preferred on ties).
-  const pivotCross = getCrossAt(board, row, col, value);
+  const pivotCross = getCrossAt(board, row, col, value, lockedSet);
   let best = pivotCross;
 
   // Also check junctions along the pivot's continuous horizontal & vertical runs
   // so L-shapes and T-shapes work regardless of which tip/corner was placed last.
   for (const candidate of pivotCross) {
     if (candidate.row === row && candidate.col === col) continue;
-    const cross = getCrossAt(board, candidate.row, candidate.col, value);
+    const cross = getCrossAt(board, candidate.row, candidate.col, value, lockedSet);
     if (cross.length > best.length) {
       best = cross;
     }
@@ -411,9 +497,14 @@ export function findAlignedLineCells(board, row, col, value) {
 }
 
 /**
- * Find orthogonally adjacent Star tiles around (row, col).
+ * Find orthogonally adjacent Star tiles around (row, col), skipping locked Stars.
  */
-function findAdjacentStars(board, row, col) {
+function findAdjacentStars(board, row, col, lockedCells = []) {
+  const lockedSet =
+    Array.isArray(lockedCells) && lockedCells.length > 0
+      ? new Set(lockedCells.filter((c) => c.turns > 0).map((c) => `${c.row},${c.col}`))
+      : null;
+  if (lockedSet && lockedSet.has(`${row},${col}`)) return [];
   const dirs = [
     [-1, 0],
     [1, 0],
@@ -425,7 +516,7 @@ function findAdjacentStars(board, row, col) {
     const nr = row + dr;
     const nc = col + dc;
     if (nr >= 0 && nr < GRID_SIZE && nc >= 0 && nc < GRID_SIZE) {
-      if (board[nr][nc]?.value === STAR_VALUE) {
+      if (board[nr][nc]?.value === STAR_VALUE && (!lockedSet || !lockedSet.has(`${nr},${nc}`))) {
         stars.push({ row: nr, col: nc, tile: board[nr][nc] });
       }
     }
@@ -441,6 +532,7 @@ function findAdjacentStars(board, row, col) {
 export function placeTile(state, row, col, rng = Math.random, orientationOverride) {
   const hardMode = Boolean(state.hardMode);
   const blockedCells = state.blockedCells ?? [];
+  const activeLockedCells = (state.lockedCells ?? []).filter((c) => c.turns > 0);
   const effectiveOrientation = hardMode ? state.currentPiece.orientation : orientationOverride;
   const targetCells = resolvePlacementCells(
     state.currentPiece,
@@ -453,7 +545,10 @@ export function placeTile(state, row, col, rng = Math.random, orientationOverrid
     state.gameOver ||
     !targetCells ||
     targetCells.some(
-      (c) => state.board[c.row][c.col] !== null || isBlockedCell(c.row, c.col, blockedCells),
+      (c) =>
+        state.board[c.row][c.col] !== null ||
+        isBlockedCell(c.row, c.col, blockedCells) ||
+        isLockedCell(c.row, c.col, activeLockedCells),
     )
   ) {
     return {
@@ -513,7 +608,13 @@ export function placeTile(state, row, col, rng = Math.random, orientationOverrid
       const pivotTile = nextBoard[pr][pc];
       if (!pivotTile || pivotTile.value === STAR_VALUE) continue;
 
-      const aligned = findAlignedLineCells(nextBoard, pr, pc, pivotTile.value);
+      const aligned = findAlignedLineCells(
+        nextBoard,
+        pr,
+        pc,
+        pivotTile.value,
+        activeLockedCells,
+      );
       if (aligned.length < MIN_ALIGN_COUNT) continue;
 
       // Ensure disjoint claims if both halves of a same-value double piece touch the same group.
@@ -589,7 +690,7 @@ export function placeTile(state, row, col, rng = Math.random, orientationOverrid
       const pivotTile = nextBoard[pr][pc];
       if (!pivotTile || pivotTile.value !== STAR_VALUE) continue;
 
-      const adjStars = findAdjacentStars(nextBoard, pr, pc);
+      const adjStars = findAdjacentStars(nextBoard, pr, pc, activeLockedCells);
       if (adjStars.length === 0) continue;
 
       detonated = true;
@@ -739,9 +840,28 @@ export function placeTile(state, row, col, rng = Math.random, orientationOverrid
     }
   }
 
+  // Any lock hit by a Supernova/Hypernova blast is shattered immediately; remaining locks tick down by 1 turn.
+  const blastedLockKeys = new Set();
+  for (const exp of explosions) {
+    for (const c of exp.cells) {
+      blastedLockKeys.add(`${c.row},${c.col}`);
+    }
+  }
+  const nextLockedCells = [];
+  for (const lc of activeLockedCells) {
+    if (blastedLockKeys.has(`${lc.row},${lc.col}`)) continue;
+    if (lc.turns > 1) {
+      nextLockedCells.push({ row: lc.row, col: lc.col, turns: lc.turns - 1 });
+    }
+  }
+  const nextHoldLockedTurns = Math.max(0, (state.holdLockedTurns ?? 0) - 1);
+
   // Spawn a fresh Gravity Anomaly cell after a Supernova/Hypernova if none is active.
   if (explosions.length > 0 && !nextAnomalyCell) {
-    const emptyCells = getEmptyCells(nextBoard, blockedCells);
+    const emptyCells = getEmptyCells(
+      nextBoard,
+      combineBlockedAndLocked(blockedCells, nextLockedCells),
+    );
     if (emptyCells.length > 0) {
       const [ar, ac] = emptyCells[Math.floor(rng() * emptyCells.length)];
       nextAnomalyCell = { row: ar, col: ac, ttl: ANOMALY_TTL };
@@ -761,7 +881,9 @@ export function placeTile(state, row, col, rng = Math.random, orientationOverrid
     holdUsedThisTurn: false,
     hardMode,
     disableHold: Boolean(state.disableHold),
+    holdLockedTurns: nextHoldLockedTurns,
     blockedCells,
+    lockedCells: nextLockedCells,
     score: state.score + pointsGained,
     moves: state.moves + 1,
     supernovas: state.supernovas + explosions.length,
@@ -798,7 +920,7 @@ export function placeTile(state, row, col, rng = Math.random, orientationOverrid
  * Usable at any time during a turn without consuming the turn.
  */
 export function swapHoldPiece(state, rng = Math.random) {
-  if (state.gameOver || state.disableHold) {
+  if (state.gameOver || state.disableHold || (state.holdLockedTurns ?? 0) > 0) {
     return { swapped: false, state };
   }
 
@@ -847,16 +969,18 @@ export function createSeededRng(seed) {
 
 /**
  * Competitive Supernova disruption: drop a single level-1 cosmic debris tile into a random empty cell.
+ * Marks the tile with `isDebris: true` so the UI can subtly highlight attack-originated debris.
  */
 export function injectDebrisTile(state, rng = Math.random) {
   if (state.gameOver) return { injected: false, cell: null, state };
-  const empty = getEmptyCells(state.board, state.blockedCells ?? []);
+  const blocked = combineBlockedAndLocked(state.blockedCells ?? [], state.lockedCells ?? []);
+  const empty = getEmptyCells(state.board, blocked);
   if (empty.length === 0) return { injected: false, cell: null, state };
 
   const [row, col] = empty[Math.floor(rng() * empty.length)];
   const nextBoard = cloneBoard(state.board);
   const id = state.nextTileId;
-  nextBoard[row][col] = { id, value: 1 };
+  nextBoard[row][col] = { id, value: 1, isDebris: true };
 
   const nextState = {
     ...state,
@@ -871,6 +995,74 @@ export function injectDebrisTile(state, rng = Math.random) {
     cell: { id, row, col, value: 1 },
     state: nextState,
   };
+}
+
+/**
+ * Competitive Constellation Lock attack: freeze the specified cells for `turns` moves,
+ * preventing tiles on those cells from merging/agglutinating (and blocking placement on empty cells).
+ * Safeguard: skips locking an empty cell if doing so would leave the player with zero legal moves.
+ */
+export function applyCellLocks(state, cells, turns) {
+  if (state.gameOver || !Array.isArray(cells) || cells.length === 0 || turns <= 0) {
+    return { lockedCount: 0, state };
+  }
+  const blocked = state.blockedCells ?? [];
+  const lockMap = new Map();
+  for (const lc of state.lockedCells ?? []) {
+    if (lc.turns > 0) {
+      lockMap.set(`${lc.row},${lc.col}`, { row: lc.row, col: lc.col, turns: lc.turns });
+    }
+  }
+
+  let lockedCount = 0;
+  for (const raw of cells) {
+    const r = Number(raw?.row);
+    const c = Number(raw?.col);
+    if (!Number.isInteger(r) || !Number.isInteger(c)) continue;
+    if (r < 0 || r >= GRID_SIZE || c < 0 || c >= GRID_SIZE) continue;
+    if (isBlockedCell(r, c, blocked)) continue;
+
+    const key = `${r},${c}`;
+    const prev = lockMap.get(key);
+    const nextTurns = prev ? Math.max(prev.turns, turns) : turns;
+    const isCellEmpty = state.board[r][c] === null;
+
+    // Never cause an instant unavoidable lock-out game-over by locking an empty cell.
+    if (isCellEmpty && !prev) {
+      const candidateLocked = [...lockMap.values(), { row: r, col: c, turns: nextTurns }];
+      if (!hasAnyLegalAction({ ...state, lockedCells: candidateLocked })) {
+        continue;
+      }
+    }
+
+    lockMap.set(key, { row: r, col: c, turns: nextTurns });
+    lockedCount += 1;
+  }
+
+  if (lockedCount === 0) {
+    return { lockedCount: 0, state };
+  }
+
+  const nextState = {
+    ...state,
+    lockedCells: Array.from(lockMap.values()),
+  };
+  return { lockedCount, state: nextState };
+}
+
+/**
+ * Competitive Overdrive attack: lock the opponent's Orbit (Hold) slot for `turns` moves.
+ */
+export function applyOrbitLock(state, turns = 2) {
+  if (state.gameOver || turns <= 0) {
+    return { locked: false, state };
+  }
+  const nextTurns = Math.max(state.holdLockedTurns ?? 0, Math.floor(turns));
+  const nextState = {
+    ...state,
+    holdLockedTurns: nextTurns,
+  };
+  return { locked: true, state: nextState };
 }
 
 /**
@@ -918,24 +1110,31 @@ export function applyGravityDown(state) {
 }
 
 /**
- * Competitive Constellation x2 counter-attack: vaporize one level-1 debris tile from the board.
+ * Competitive Constellation x2 counter-attack: vaporize one level-1 debris tile from the board,
+ * prioritizing attack-injected debris (`tile.isDebris`) over regular level-1 tiles.
  */
 export function clearOneDebrisTile(state, rng = Math.random) {
   if (state.gameOver) return { cleared: false, cell: null, state };
   const blocked = state.blockedCells ?? [];
-  const debrisCells = [];
+  const attackDebris = [];
+  const regularLevel1 = [];
   for (let r = 0; r < GRID_SIZE; r++) {
     for (let c = 0; c < GRID_SIZE; c++) {
       if (isBlockedCell(r, c, blocked)) continue;
       const tile = state.board[r][c];
       if (tile && tile.value === 1) {
-        debrisCells.push({ row: r, col: c, tile });
+        if (tile.isDebris) {
+          attackDebris.push({ row: r, col: c, tile });
+        } else {
+          regularLevel1.push({ row: r, col: c, tile });
+        }
       }
     }
   }
-  if (debrisCells.length === 0) return { cleared: false, cell: null, state };
+  const pool = attackDebris.length > 0 ? attackDebris : regularLevel1;
+  if (pool.length === 0) return { cleared: false, cell: null, state };
 
-  const picked = debrisCells[Math.floor(rng() * debrisCells.length)];
+  const picked = pool[Math.floor(rng() * pool.length)];
   const nextBoard = cloneBoard(state.board);
   nextBoard[picked.row][picked.col] = null;
 
@@ -965,12 +1164,14 @@ export function previewPlacement(
   col,
   blockedCells = [],
   anomalyCell = null,
+  lockedCells = [],
 ) {
   const dummyState = {
     board,
     currentPiece: piece,
     nextPiece: piece,
     blockedCells,
+    lockedCells,
     anomalyCell,
     score: 0,
     moves: 0,

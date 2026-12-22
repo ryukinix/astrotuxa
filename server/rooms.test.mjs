@@ -244,4 +244,77 @@ describe('Multiplayer room manager & reconnection (server/rooms.mjs)', () => {
 
     manager.destroy();
   });
+
+  it('enforces room compAttacks options and queues enabled comp_attack events during disconnect', () => {
+    vi.useFakeTimers();
+    const manager = createRoomManager({ graceMs: 60_000 });
+    const ws1 = createFakeWs();
+    const ws2 = createFakeWs();
+    manager.handleConnection(ws1);
+    manager.handleConnection(ws2);
+
+    ws1.receive({
+      type: 'create_room',
+      mode: 'comp',
+      name: 'Nova',
+      compAttacks: {
+        supernovaDebris: true,
+        constellationLock: true,
+        hypernovaGravity: false,
+        overdriveOrbitLock: false,
+      },
+    });
+    const created = ws1.sent.at(-1);
+    expect(created.compAttacks).toEqual({
+      supernovaDebris: true,
+      constellationLock: true,
+      hypernovaGravity: false,
+      overdriveOrbitLock: false,
+    });
+
+    ws2.receive({ type: 'join_room', code: created.code, name: 'Quasar' });
+    const start2 = ws2.sent.find((m) => m.type === 'game_start');
+    expect(start2.compAttacks.hypernovaGravity).toBe(false);
+
+    // Disabled attack (gravity) must NOT be forwarded.
+    ws1.receive({ type: 'comp_attack', attack: { kind: 'gravity', debrisCount: 2 } });
+    expect(ws2.sent.some((m) => m.type === 'comp_attack')).toBe(false);
+
+    // Enabled attack (constellation lock) is forwarded immediately.
+    ws1.receive({
+      type: 'comp_attack',
+      attack: {
+        kind: 'lock',
+        cells: [
+          { row: 1, col: 1 },
+          { row: 1, col: 2 },
+          { row: 1, col: 3 },
+          { row: 2, col: 2 },
+        ],
+        turns: 2,
+      },
+    });
+    const lockMsg = ws2.sent.at(-1);
+    expect(lockMsg.type).toBe('comp_attack');
+    expect(lockMsg.attack.kind).toBe('lock');
+    expect(lockMsg.attack.cells).toHaveLength(4);
+    expect(lockMsg.attack.turns).toBe(2);
+
+    // Enabled attack sent while opponent is disconnected is queued and delivered on rejoin.
+    ws2.close();
+    ws1.receive({ type: 'comp_attack', attack: { kind: 'debris', count: 1 } });
+
+    const ws2Back = createFakeWs();
+    manager.handleConnection(ws2Back);
+    ws2Back.receive({
+      type: 'rejoin_room',
+      code: created.code,
+      token: start2.reconnectToken,
+    });
+    const queued = ws2Back.sent.find((m) => m.type === 'comp_attack');
+    expect(queued).toBeTruthy();
+    expect(queued.attack).toEqual({ kind: 'debris', count: 1 });
+
+    manager.destroy();
+  });
 });

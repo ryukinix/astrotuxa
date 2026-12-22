@@ -10,6 +10,7 @@ import {
   type CellCoord,
   type ConstellationEvent,
   type CursorPiece,
+  type LockedCell,
   type MergingTile,
   type PlacedCell,
   type SupernovaEvent,
@@ -25,6 +26,7 @@ export interface CursorPos {
 interface BoardViewProps {
   board: Board;
   blockedCells?: BlockedCoord[];
+  lockedCells?: LockedCell[];
   anomalyCell?: AnomalyCell | null;
   boardGridRef?: React.RefObject<HTMLDivElement | null>;
   currentPiece: CursorPiece;
@@ -47,6 +49,7 @@ interface BoardViewProps {
 export const BoardView: React.FC<BoardViewProps> = React.memo(({
   board,
   blockedCells = [],
+  lockedCells = [],
   anomalyCell = null,
   boardGridRef,
   currentPiece,
@@ -100,16 +103,29 @@ export const BoardView: React.FC<BoardViewProps> = React.memo(({
     [blockedCells],
   );
 
+  const lockedMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const lc of lockedCells) {
+      if (lc.turns > 0) {
+        map.set(`${lc.row},${lc.col}`, lc.turns);
+      }
+    }
+    return map;
+  }, [lockedCells]);
+
   // Resolve 1 or 2 preview cells for the current single/double cursor piece.
   const previewCells = useMemo(() => {
     if (disabled || blackHoleMode || !cursorPos) return null;
     const resolved = resolvePlacementCells(currentPiece, cursorPos.row, cursorPos.col);
     if (!resolved) return null;
     const allEmpty = resolved.every(
-      (c) => board[c.row][c.col] === null && !blockedSet.has(`${c.row},${c.col}`),
+      (c) =>
+        board[c.row][c.col] === null &&
+        !blockedSet.has(`${c.row},${c.col}`) &&
+        !lockedMap.has(`${c.row},${c.col}`),
     );
     return { cells: resolved, valid: allEmpty };
-  }, [board, blockedSet, currentPiece, cursorPos, disabled, blackHoleMode]);
+  }, [board, blockedSet, lockedMap, currentPiece, cursorPos, disabled, blackHoleMode]);
 
   const previewKeySet = useMemo(
     () =>
@@ -127,8 +143,9 @@ export const BoardView: React.FC<BoardViewProps> = React.memo(({
       cursorPos.col,
       blockedCells,
       anomalyCell,
+      lockedCells,
     );
-  }, [board, blockedCells, anomalyCell, currentPiece, cursorPos, previewCells]);
+  }, [board, blockedCells, lockedCells, anomalyCell, currentPiece, cursorPos, previewCells]);
 
   const previewTag = useMemo(() => {
     if (!placementPreview || !placementPreview.valid) return null;
@@ -175,12 +192,12 @@ export const BoardView: React.FC<BoardViewProps> = React.memo(({
 
   // Collect active tiles with coordinates for GPU-accelerated positioning.
   const activeTiles = useMemo(() => {
-    const list: { id: number; value: number; row: number; col: number }[] = [];
+    const list: { id: number; value: number; row: number; col: number; isDebris?: boolean }[] = [];
     for (let r = 0; r < GRID_SIZE; r++) {
       for (let c = 0; c < GRID_SIZE; c++) {
         const tile = board[r][c];
         if (tile) {
-          list.push({ id: tile.id, value: tile.value, row: r, col: c });
+          list.push({ id: tile.id, value: tile.value, row: r, col: c, isDebris: tile.isDebris });
         }
       }
     }
@@ -328,9 +345,11 @@ export const BoardView: React.FC<BoardViewProps> = React.memo(({
             const c = idx % GRID_SIZE;
             const key = `${r},${c}`;
             const isBlocked = blockedSet.has(key);
+            const lockedTurns = lockedMap.get(key) ?? 0;
+            const isLocked = lockedTurns > 0;
             const isAnomaly =
               anomalyCell !== null && anomalyCell.row === r && anomalyCell.col === c;
-            const isEmpty = board[r][c] === null && !isBlocked;
+            const isEmpty = board[r][c] === null && !isBlocked && !isLocked;
             const isCursor = previewKeySet.has(key);
             const isAlignHint = alignHintSet.has(key);
             const isSupernovaPreview = supernovaPreviewSet.has(key);
@@ -340,6 +359,7 @@ export const BoardView: React.FC<BoardViewProps> = React.memo(({
             const cellClasses = [
               'board-cell',
               isBlocked ? 'is-blocked' : '',
+              isLocked ? 'board-cell-locked' : '',
               isAnomaly ? 'board-cell-anomaly' : '',
               isEmpty && !disabled ? 'board-cell-empty' : '',
               isCursor ? 'board-cell-cursor' : '',
@@ -360,8 +380,8 @@ export const BoardView: React.FC<BoardViewProps> = React.memo(({
                 data-row={r}
                 data-col={c}
                 role="gridcell"
-                aria-disabled={isBlocked ? 'true' : undefined}
-                aria-label={`Linha ${r + 1}, coluna ${c + 1}${isBlocked ? ' bloqueada' : isAnomaly ? ' anomalia vezes 2' : isEmpty ? ' vazia' : ''}`}
+                aria-disabled={isBlocked || isLocked ? 'true' : undefined}
+                aria-label={`Linha ${r + 1}, coluna ${c + 1}${isBlocked ? ' bloqueada' : isLocked ? ` travada por ${lockedTurns} turnos` : isAnomaly ? ' anomalia vezes 2' : isEmpty ? ' vazia' : ''}`}
               >
                 {isBlocked && (
                   <span className="crater-glyph" aria-hidden="true">
@@ -474,10 +494,34 @@ export const BoardView: React.FC<BoardViewProps> = React.memo(({
                   } as React.CSSProperties
                 }
               >
-                <TileView value={t.value} isNew={isPlaced} isMerged={Boolean(mergedInfo)} />
+                <TileView
+                  value={t.value}
+                  isNew={isPlaced}
+                  isMerged={Boolean(mergedInfo)}
+                  isDebris={Boolean(t.isDebris)}
+                />
               </div>
             );
           })}
+
+          {/* Competitive Constellation Lock overlays (displayed above tiles & empty cells) */}
+          {lockedCells
+            .filter((lc) => lc.turns > 0)
+            .map((lc) => (
+              <div
+                key={`lock-${lc.row}-${lc.col}`}
+                className="tile-slot cell-lock-overlay"
+                style={
+                  {
+                    '--row': lc.row,
+                    '--col': lc.col,
+                  } as React.CSSProperties
+                }
+                aria-hidden="true"
+              >
+                <span className="cell-lock-badge">🔒{lc.turns}</span>
+              </div>
+            ))}
 
           {/* Visible pivot beacon + double fusion shockring */}
           {mergedCells.map((m) => (

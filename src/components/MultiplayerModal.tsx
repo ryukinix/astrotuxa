@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import type { CompAttackOptions } from '../../shared/engine.mjs';
 import { getPublicOrigin, type CompFormat, type MultiplayerMode } from '../game/multiplayer';
 import { pickRandomAstronomyName } from '../game/astronomyNames';
 import { shareOrCopy } from '../game/native';
@@ -7,11 +8,44 @@ import type { CpuDifficulty } from '../game/cpu';
 export type HubTab = 'comp' | 'coop' | 'cpu';
 export type CpuModeType = 'vs-cpu' | 'autoplay';
 
+const ATTACK_ITEMS: {
+  key: keyof CompAttackOptions;
+  icon: string;
+  title: string;
+  desc: string;
+}[] = [
+  {
+    key: 'supernovaDebris',
+    icon: '☄️',
+    title: 'Detritos de Supernova (★+★)',
+    desc: 'Envia 1 bloco de detrito destacado para o tabuleiro do rival.',
+  },
+  {
+    key: 'constellationLock',
+    icon: '🔒',
+    title: 'Trava de Constelação (4+)',
+    desc: 'Trava todas as células equivalentes do rival (2–4 turnos), impedindo aglutinação.',
+  },
+  {
+    key: 'hypernovaGravity',
+    icon: '🌌',
+    title: 'Pulso Gravitacional (★+★+★)',
+    desc: 'Hypernova envia 2 detritos e puxa todas as peças do rival para baixo.',
+  },
+  {
+    key: 'overdriveOrbitLock',
+    icon: '⚡',
+    title: 'Bloqueio de Órbita (Overdrive 5+)',
+    desc: 'Trava a Órbita (Hold) do rival por 2 turnos.',
+  },
+];
+
 interface MultiplayerModalProps {
   open: boolean;
   mode: MultiplayerMode;
   initialTab?: HubTab;
   compFormat: CompFormat;
+  compAttacks: CompAttackOptions;
   roomHardMode: boolean;
   playerName: string;
   initialJoinCode?: string;
@@ -21,14 +55,21 @@ interface MultiplayerModalProps {
   error: string | null;
   onChangeName: (name: string) => void;
   onChangeCompFormat: (format: CompFormat) => void;
+  onChangeCompAttacks: (attacks: CompAttackOptions) => void;
   onChangeRoomHardMode: (hard: boolean) => void;
-  onCreateRoom: (mode: MultiplayerMode, compFormat: CompFormat, hardMode: boolean) => void;
+  onCreateRoom: (
+    mode: MultiplayerMode,
+    compFormat: CompFormat,
+    hardMode: boolean,
+    compAttacks: CompAttackOptions,
+  ) => void;
   onJoinRoom: (code: string) => void;
   onStartLocalCoop: () => void;
   onStartCpu: (config: {
     mode: CpuModeType;
     difficulty: CpuDifficulty;
     compFormat: CompFormat;
+    compAttacks: CompAttackOptions;
     hardMode: boolean;
     speedMs: number;
   }) => void;
@@ -41,6 +82,7 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
   mode,
   initialTab,
   compFormat,
+  compAttacks,
   roomHardMode,
   playerName,
   initialJoinCode = '',
@@ -50,6 +92,7 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
   error,
   onChangeName,
   onChangeCompFormat,
+  onChangeCompAttacks,
   onChangeRoomHardMode,
   onCreateRoom,
   onJoinRoom,
@@ -61,6 +104,7 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
   const [tab, setTab] = useState<HubTab>(initialTab ?? mode);
   const [joinCode, setJoinCode] = useState(initialJoinCode);
   const [copied, setCopied] = useState(false);
+  const [attacksModalOpen, setAttacksModalOpen] = useState(false);
 
   // CPU options
   const [cpuType, setCpuType] = useState<CpuModeType>('vs-cpu');
@@ -71,6 +115,7 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
     if (open) {
       setTab(initialTab ?? mode);
       setJoinCode(initialJoinCode);
+      setAttacksModalOpen(false);
     }
   }, [open, initialTab, mode, initialJoinCode]);
 
@@ -87,6 +132,18 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
   const activeOnlineMode: MultiplayerMode = isCoop ? 'coop' : 'comp';
   const isInviteJoin = Boolean(initialJoinCode) && !waitingForPeer;
   const shareUrl = roomCode ? `${getPublicOrigin()}/?room=${roomCode}&mode=${activeOnlineMode}` : '';
+  const enabledAttackCount = ATTACK_ITEMS.filter((item) => compAttacks[item.key]).length;
+  const toggleAttack = (key: keyof CompAttackOptions) => {
+    onChangeCompAttacks({ ...compAttacks, [key]: !compAttacks[key] });
+  };
+  const setAllAttacks = (value: boolean) => {
+    onChangeCompAttacks({
+      supernovaDebris: value,
+      constellationLock: value,
+      hypernovaGravity: value,
+      overdriveOrbitLock: value,
+    });
+  };
 
   const handleCopy = async () => {
     if (!shareUrl) return;
@@ -306,6 +363,19 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
               </button>
             </div>
 
+            {cpuType === 'vs-cpu' && (
+              <button
+                type="button"
+                className="ghost-btn full-width attack-options-trigger"
+                onClick={() => setAttacksModalOpen(true)}
+              >
+                <span>⚔️ Opções de ataque</span>
+                <span className="attack-count-pill">
+                  {enabledAttackCount}/{ATTACK_ITEMS.length}
+                </span>
+              </button>
+            )}
+
             <button
               type="button"
               className="primary-btn full-width"
@@ -314,6 +384,7 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
                   mode: cpuType,
                   difficulty: cpuDifficulty,
                   compFormat,
+                  compAttacks,
                   hardMode: roomHardMode,
                   speedMs: cpuSpeedMs,
                 })
@@ -332,7 +403,7 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
               if (trimmedCode) {
                 onJoinRoom(trimmedCode);
               } else {
-                onCreateRoom(activeOnlineMode, compFormat, roomHardMode);
+                onCreateRoom(activeOnlineMode, compFormat, roomHardMode, compAttacks);
               }
             }}
           >
@@ -395,6 +466,19 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
               </button>
             </div>
 
+            {!isCoop && (
+              <button
+                type="button"
+                className="ghost-btn full-width attack-options-trigger"
+                onClick={() => setAttacksModalOpen(true)}
+              >
+                <span>⚔️ Opções de ataque</span>
+                <span className="attack-count-pill">
+                  {enabledAttackCount}/{ATTACK_ITEMS.length}
+                </span>
+              </button>
+            )}
+
             <label className="field-label">
               Código da sala (opcional — vazio cria nova)
               <input
@@ -430,6 +514,76 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
           </form>
         )}
       </div>
+
+      {attacksModalOpen && (
+        <div
+          className="modal-backdrop attack-submodal-backdrop"
+          onClick={(e) => {
+            e.stopPropagation();
+            setAttacksModalOpen(false);
+          }}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Opções de ataque competitivo"
+        >
+          <div className="modal-card rules-modal-card" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h2>⚔️ Opções de Ataque</h2>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => setAttacksModalOpen(false)}
+                aria-label="Fechar opções de ataque"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="attack-toggle-list">
+              {ATTACK_ITEMS.map((item) => {
+                const enabled = compAttacks[item.key];
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    role="switch"
+                    aria-checked={enabled}
+                    className={`attack-toggle-row ${enabled ? 'is-on' : 'is-off'}`}
+                    onClick={() => toggleAttack(item.key)}
+                  >
+                    <div className="attack-toggle-copy">
+                      <span className="attack-toggle-title">
+                        {item.icon} {item.title}
+                      </span>
+                      <span className="attack-toggle-desc">{item.desc}</span>
+                    </div>
+                    <span className={`attack-switch-pill ${enabled ? 'is-on' : ''}`}>
+                      {enabled ? 'ON' : 'OFF'}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="attack-modal-footer">
+              <button
+                type="button"
+                className="ghost-btn"
+                onClick={() => setAllAttacks(enabledAttackCount < ATTACK_ITEMS.length)}
+              >
+                {enabledAttackCount < ATTACK_ITEMS.length ? 'Ativar todos' : 'Desativar todos'}
+              </button>
+              <button
+                type="button"
+                className="primary-btn"
+                onClick={() => setAttacksModalOpen(false)}
+              >
+                Concluir
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

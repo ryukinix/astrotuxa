@@ -6,6 +6,7 @@ interface TileViewProps {
   value: number;
   isNew?: boolean;
   isMerged?: boolean;
+  isDebris?: boolean;
 }
 
 /**
@@ -137,7 +138,7 @@ function CelestialGlyph({ value }: { value: number }) {
   }
 }
 
-export const TileView: React.FC<TileViewProps> = React.memo(({ value, isNew, isMerged }) => {
+export const TileView: React.FC<TileViewProps> = React.memo(({ value, isNew, isMerged, isDebris }) => {
   const meta = getTileMeta(value);
   const isStar = value === STAR_VALUE;
   const classes = [
@@ -146,12 +147,16 @@ export const TileView: React.FC<TileViewProps> = React.memo(({ value, isNew, isM
     isStar ? 'tile-star' : '',
     isNew ? 'tile-new' : '',
     isMerged ? 'tile-merged' : '',
+    isDebris ? 'tile-debris' : '',
   ]
     .filter(Boolean)
     .join(' ');
 
   return (
-    <div className={classes} aria-label={`${meta.name} (${meta.label})`}>
+    <div
+      className={classes}
+      aria-label={`${meta.name} (${meta.label})${isDebris ? ', detrito de ataque' : ''}`}
+    >
       <CelestialGlyph value={value} />
       <span className="tile-label">{meta.label}</span>
     </div>

@@ -20,6 +20,7 @@ export interface ConstellationEvent {
 export interface Tile {
   id: number;
   value: number;
+  isDebris?: boolean;
 }
 
 export type Board = (Tile | null)[][];
@@ -37,6 +38,23 @@ export interface BlockedCoord {
   col: number;
 }
 
+export interface LockedCell {
+  row: number;
+  col: number;
+  turns: number;
+}
+
+export interface CompAttackOptions {
+  supernovaDebris: boolean;
+  constellationLock: boolean;
+  hypernovaGravity: boolean;
+  overdriveOrbitLock: boolean;
+}
+
+export const DEFAULT_COMP_ATTACKS: CompAttackOptions;
+export function sanitizeCompAttacks(raw?: Partial<CompAttackOptions> | null): CompAttackOptions;
+export function getConstellationLockTurns(cellCount: number): number;
+
 export interface AnomalyCell {
   row: number;
   col: number;
@@ -51,7 +69,9 @@ export interface GameState {
   holdUsedThisTurn?: boolean;
   hardMode?: boolean;
   disableHold?: boolean;
+  holdLockedTurns?: number;
   blockedCells?: BlockedCoord[];
+  lockedCells?: LockedCell[];
   score: number;
   moves: number;
   supernovas: number;
@@ -124,6 +144,7 @@ export interface PlaceResult {
 }
 
 export function isBlockedCell(row: number, col: number, blockedCells?: BlockedCoord[]): boolean;
+export function isLockedCell(row: number, col: number, lockedCells?: LockedCell[]): boolean;
 export function createEmptyBoard(): Board;
 export function cloneBoard(board: Board): Board;
 export function getEmptyCells(board: Board, blockedCells?: BlockedCoord[]): [number, number][];
@@ -172,12 +193,22 @@ export function findAlignedLineCells(
   row: number,
   col: number,
   value: number,
+  lockedCells?: LockedCell[],
 ): { row: number; col: number }[];
 export function createSeededRng(seed: number): () => number;
 export function injectDebrisTile(
   state: GameState,
   rng?: () => number,
 ): { injected: boolean; cell: PlacedCell | null; state: GameState };
+export function applyCellLocks(
+  state: GameState,
+  cells: { row: number; col: number }[],
+  turns: number,
+): { lockedCount: number; state: GameState };
+export function applyOrbitLock(
+  state: GameState,
+  turns?: number,
+): { locked: boolean; state: GameState };
 export function clearOneDebrisTile(
   state: GameState,
   rng?: () => number,
@@ -206,6 +237,7 @@ export function previewPlacement(
   col: number,
   blockedCells?: BlockedCoord[],
   anomalyCell?: AnomalyCell | null,
+  lockedCells?: LockedCell[],
 ): PlacementPreview;
 
 export function placeTile(

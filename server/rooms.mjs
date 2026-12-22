@@ -1,13 +1,52 @@
 import crypto from 'node:crypto';
 import {
+  GRID_SIZE,
   createInitialState,
   placeTile,
+  sanitizeCompAttacks,
   swapHoldPiece,
 } from '../shared/engine.mjs';
 
 const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 export const DEFAULT_RECONNECT_GRACE_MS = 120_000;
 const MAX_QUEUED_DISRUPTIONS = 5;
+const MAX_QUEUED_ATTACKS = 8;
+
+function sanitizeCompAttack(raw, compAttacks) {
+  if (!raw || typeof raw !== 'object') return null;
+  const kind = raw.kind;
+  if (kind === 'debris') {
+    if (!compAttacks.supernovaDebris) return null;
+    const count = Math.max(1, Math.min(3, Math.floor(Number(raw.count) || 1)));
+    return { kind: 'debris', count };
+  }
+  if (kind === 'lock') {
+    if (!compAttacks.constellationLock) return null;
+    if (!Array.isArray(raw.cells) || raw.cells.length === 0) return null;
+    const cells = [];
+    for (const c of raw.cells.slice(0, 12)) {
+      const r = Number(c?.row);
+      const col = Number(c?.col);
+      if (Number.isInteger(r) && Number.isInteger(col) && r >= 0 && r < GRID_SIZE && col >= 0 && col < GRID_SIZE) {
+        cells.push({ row: r, col });
+      }
+    }
+    if (cells.length === 0) return null;
+    const turns = Math.max(1, Math.min(4, Math.floor(Number(raw.turns) || 2)));
+    return { kind: 'lock', cells, turns };
+  }
+  if (kind === 'gravity') {
+    if (!compAttacks.hypernovaGravity) return null;
+    const debrisCount = Math.max(0, Math.min(3, Math.floor(Number(raw.debrisCount) || 0)));
+    return { kind: 'gravity', debrisCount };
+  }
+  if (kind === 'orbit_lock') {
+    if (!compAttacks.overdriveOrbitLock) return null;
+    const turns = Math.max(1, Math.min(4, Math.floor(Number(raw.turns) || 2)));
+    return { kind: 'orbit_lock', turns };
+  }
+  return null;
+}
 
 export function sanitizeName(raw, fallback) {
   const cleaned = String(raw || '')
@@ -214,9 +253,9 @@ export function createRoomManager(options = {}) {
       player.board = sanitizeBoardSnapshot(payload.board);
     }
 
-    // Supernova disruption: send 1 cosmic debris tile to the opponent (or queue while disconnected).
+    // Supernova disruption: legacy fallback when client does not send explicit `comp_attack`.
     const addedSupernovas = Math.max(0, player.supernovas - prevSupernovas);
-    if (addedSupernovas > 0) {
+    if (addedSupernovas > 0 && !payload.attacksHandled && room.compAttacks?.supernovaDebris) {
       const opp = room.players.find((p) => p !== player);
       if (opp && !opp.gameOver) {
         for (let i = 0; i < addedSupernovas; i++) {
@@ -262,6 +301,7 @@ export function createRoomManager(options = {}) {
         leaveRoomImmediate(ws);
         const mode = msg.mode === 'comp' ? 'comp' : 'coop';
         const compFormat = msg.compFormat === 'blitz' ? 'blitz' : 'survival';
+        const compAttacks = sanitizeCompAttacks(msg.compAttacks);
         const hardMode = Boolean(msg.hardMode);
         const code = generateRoomCode();
         const name = sanitizeName(msg.name, 'Astronauta 1');
@@ -278,6 +318,7 @@ export function createRoomManager(options = {}) {
           connected: true,
           disconnectTimer: null,
           pendingDisruptions: [],
+          pendingAttacks: [],
           lastEvent: null,
           board: null,
         };
@@ -285,6 +326,7 @@ export function createRoomManager(options = {}) {
           code,
           mode,
           compFormat,
+          compAttacks,
           hardMode,
           seed: null,
           endsAt: null,
@@ -303,6 +345,7 @@ export function createRoomManager(options = {}) {
           code,
           mode,
           compFormat,
+          compAttacks,
           hardMode,
           slot: 0,
           reconnectToken: token,
@@ -331,6 +374,7 @@ export function createRoomManager(options = {}) {
             code: room.code,
             mode: room.mode,
             compFormat: room.compFormat,
+            compAttacks: room.compAttacks,
             hardMode: Boolean(room.hardMode),
             endsAt: room.endsAt,
             players: publicPlayers(room),
@@ -371,6 +415,7 @@ export function createRoomManager(options = {}) {
           connected: true,
           disconnectTimer: null,
           pendingDisruptions: [],
+          pendingAttacks: [],
           lastEvent: null,
           board: null,
         };
@@ -387,6 +432,7 @@ export function createRoomManager(options = {}) {
           p.gameOver = false;
           p.lastEvent = null;
           p.pendingDisruptions = [];
+          p.pendingAttacks = [];
         });
 
         if (room.mode === 'coop') {
@@ -406,6 +452,7 @@ export function createRoomManager(options = {}) {
             code: room.code,
             mode: room.mode,
             compFormat: room.compFormat,
+            compAttacks: room.compAttacks,
             hardMode: Boolean(room.hardMode),
             seed: room.seed,
             endsAt: room.endsAt,
@@ -473,6 +520,7 @@ export function createRoomManager(options = {}) {
           code: room.code,
           mode: room.mode,
           compFormat: room.compFormat,
+          compAttacks: room.compAttacks,
           hardMode: Boolean(room.hardMode),
           seed: room.seed,
           endsAt: room.endsAt,
@@ -485,13 +533,23 @@ export function createRoomManager(options = {}) {
           spectatorCount: room.spectators.length,
         });
 
-        // Flush any supernova disruptions queued while the player was disconnected.
+        // Flush any supernova disruptions or attacks queued while the player was disconnected.
         if (room.mode === 'comp' && !player.gameOver && player.pendingDisruptions.length > 0) {
           const queued = player.pendingDisruptions.splice(0);
           for (const fromName of queued) {
             send(ws, {
               type: 'comp_disruption',
               fromName,
+            });
+          }
+        }
+        if (room.mode === 'comp' && !player.gameOver && player.pendingAttacks.length > 0) {
+          const queuedAttacks = player.pendingAttacks.splice(0);
+          for (const item of queuedAttacks) {
+            send(ws, {
+              type: 'comp_attack',
+              fromName: item.fromName,
+              attack: item.attack,
             });
           }
         }
@@ -589,6 +647,32 @@ export function createRoomManager(options = {}) {
         return;
       }
 
+      if (msg.type === 'comp_attack') {
+        const code = ws._roomCode;
+        const room = code ? rooms.get(code) : null;
+        if (!room || room.mode !== 'comp' || !room.started) return;
+
+        const player = room.players.find((p) => p.ws === ws);
+        if (!player) return;
+
+        const cleanAttack = sanitizeCompAttack(msg.attack, room.compAttacks);
+        if (!cleanAttack) return;
+
+        const opp = room.players.find((p) => p !== player);
+        if (!opp || opp.gameOver) return;
+
+        if (opp.connected && opp.ws && opp.ws.readyState === 1) {
+          send(opp.ws, {
+            type: 'comp_attack',
+            fromName: player.name,
+            attack: cleanAttack,
+          });
+        } else if (opp.pendingAttacks.length < MAX_QUEUED_ATTACKS) {
+          opp.pendingAttacks.push({ fromName: player.name, attack: cleanAttack });
+        }
+        return;
+      }
+
       if (msg.type === 'rematch') {
         const code = ws._roomCode;
         const room = code ? rooms.get(code) : null;
@@ -610,6 +694,7 @@ export function createRoomManager(options = {}) {
           p.lastEvent = null;
           p.board = null;
           p.pendingDisruptions = [];
+          p.pendingAttacks = [];
         });
 
         if (room.mode === 'coop') {
@@ -629,6 +714,7 @@ export function createRoomManager(options = {}) {
             code: room.code,
             mode: room.mode,
             compFormat: room.compFormat,
+            compAttacks: room.compAttacks,
             hardMode: Boolean(room.hardMode),
             seed: room.seed,
             endsAt: room.endsAt,
@@ -646,6 +732,7 @@ export function createRoomManager(options = {}) {
             code: room.code,
             mode: room.mode,
             compFormat: room.compFormat,
+            compAttacks: room.compAttacks,
             hardMode: Boolean(room.hardMode),
             endsAt: room.endsAt,
             players: publicPlayers(room),

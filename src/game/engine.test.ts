@@ -4,11 +4,14 @@ import {
   GRID_SIZE,
   HYPERNOVA_MULTIPLIER,
   STAR_VALUE,
+  applyCellLocks,
+  applyOrbitLock,
   clearOneDebrisTile,
   countAdjacentEmptyPairs,
   createEmptyBoard,
   createInitialState,
   createSeededRng,
+  getConstellationLockTurns,
   getSpawnWeights,
   getStreakMultiplier,
   injectDebrisTile,
@@ -589,5 +592,81 @@ describe('AstroTuxa 6x6 single & double cursor placement engine', () => {
     expect(res.state.board[0][0]?.value).toBe(3);
     // Second call with no level-1 tiles left is a no-op
     expect(clearOneDebrisTile(res.state).cleared).toBe(false);
+  });
+
+  it('marks attack-injected debris with isDebris and prioritizes clearing it first', () => {
+    const grid = Array.from({ length: 6 }, () => Array(6).fill(null));
+    grid[0][0] = 1; // regular level-1 tile
+    const base = makeState(grid);
+    const injected = injectDebrisTile(base, () => 0.5);
+    expect(injected.injected).toBe(true);
+    const cell = injected.cell!;
+    expect(injected.state.board[cell.row][cell.col]?.isDebris).toBe(true);
+
+    // clearOneDebrisTile must remove the attack debris tile before the regular level-1 tile at (0,0)
+    const cleared = clearOneDebrisTile(injected.state, () => 0);
+    expect(cleared.cleared).toBe(true);
+    expect(cleared.cell?.row).toBe(cell.row);
+    expect(cleared.cell?.col).toBe(cell.col);
+    expect(cleared.state.board[0][0]?.value).toBe(1);
+  });
+
+  it('Constellation Lock prevents locked tiles from merging and expires after N turns', () => {
+    expect(getConstellationLockTurns(4)).toBe(2);
+    expect(getConstellationLockTurns(5)).toBe(3);
+    expect(getConstellationLockTurns(6)).toBe(4);
+
+    const grid = Array.from({ length: 6 }, () => Array(6).fill(null));
+    grid[2][0] = 2;
+    grid[2][1] = 2;
+    const base = makeState(grid, single(2), single(1));
+
+    // Lock (2,1) for 2 turns
+    const locked = applyCellLocks(base, [{ row: 2, col: 1 }], 2);
+    expect(locked.lockedCount).toBe(1);
+
+    // Placing 2 at (2,2) must NOT merge because (2,1) is locked
+    const preview = previewPlacement(
+      locked.state.board,
+      locked.state.currentPiece,
+      2,
+      2,
+      [],
+      null,
+      locked.state.lockedCells,
+    );
+    expect(preview.valid).toBe(true);
+    expect(preview.mergingCoords).toHaveLength(0);
+
+    const move1 = placeTile(locked.state, 2, 2, () => 0.5);
+    expect(move1.placed).toBe(true);
+    expect(move1.mergedCells).toHaveLength(0);
+    // Lock ticks down from 2 -> 1
+    expect(move1.state.lockedCells).toEqual([{ row: 2, col: 1, turns: 1 }]);
+
+    // Second move ticks lock from 1 -> 0 (unlocked)
+    const move2 = placeTile({ ...move1.state, currentPiece: single(4) }, 5, 5, () => 0.5);
+    expect(move2.state.lockedCells).toEqual([]);
+  });
+
+  it('Orbit Lock blocks swapHoldPiece for N turns and ticks down each move', () => {
+    const grid = Array.from({ length: 6 }, () => Array(6).fill(null));
+    const base = makeState(grid, single(1), single(2));
+    const locked = applyOrbitLock(base, 2);
+    expect(locked.locked).toBe(true);
+    expect(locked.state.holdLockedTurns).toBe(2);
+
+    // Swap is rejected while locked
+    expect(swapHoldPiece(locked.state).swapped).toBe(false);
+
+    // Move 1 -> 1 turn left
+    const m1 = placeTile(locked.state, 0, 0, () => 0.5);
+    expect(m1.state.holdLockedTurns).toBe(1);
+    expect(swapHoldPiece(m1.state).swapped).toBe(false);
+
+    // Move 2 -> unlocked
+    const m2 = placeTile(m1.state, 0, 1, () => 0.5);
+    expect(m2.state.holdLockedTurns).toBe(0);
+    expect(swapHoldPiece(m2.state).swapped).toBe(true);
   });
 });
