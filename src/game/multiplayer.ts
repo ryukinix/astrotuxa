@@ -9,8 +9,10 @@ import {
   type Board,
   type CellCoord,
   type CompAttackOptions,
+  type ConstellationEvent,
   type GameState,
   type GravityResult,
+  type LockedCell,
   type MergingTile,
   type PlaceResult,
   type PlacedCell,
@@ -24,6 +26,18 @@ export type MultiplayerMode = 'coop' | 'comp';
 export type CompFormat = 'survival' | 'blitz';
 export type BoardSnapshot = (number | null)[][];
 
+export interface RemoteMoveFx {
+  seq: number;
+  placedCells: PlacedCell[];
+  mergedCells: CellCoord[];
+  mergingTiles: MergingTile[];
+  explosions: SupernovaEvent[];
+  constellations: ConstellationEvent[];
+  pointsGained: number;
+  starsCreated: number;
+  chainCount: number;
+}
+
 export interface RemotePlayer {
   slot: number;
   name: string;
@@ -34,6 +48,8 @@ export interface RemotePlayer {
   connected?: boolean;
   lastEvent: string | null;
   board?: BoardSnapshot | null;
+  lockedCells?: LockedCell[];
+  lastFx?: RemoteMoveFx | null;
 }
 
 export function serializeBoard(board: Board): BoardSnapshot {
@@ -64,6 +80,7 @@ export interface CoopLastMove {
   mergedCells: CellCoord[];
   mergingTiles?: MergingTile[];
   explosions: SupernovaEvent[];
+  constellations?: ConstellationEvent[];
   starsCreated: number;
   chainCount?: number;
 }

@@ -28,6 +28,7 @@ import {
   serializeBoard,
   type CompFormat,
   type MultiplayerMode,
+  type RemoteMoveFx,
   type RemotePlayer,
   type ServerMessage,
 } from './game/multiplayer';
@@ -187,6 +188,24 @@ function CursorPiecePreview({ piece, compact = false }: { piece: CursorPiece; co
     </div>
   );
 }
+
+interface SpectatorBoardFx {
+  moveSeq: number;
+  placedCells: PlacedCell[];
+  mergedCells: CellCoord[];
+  mergingTiles: MergingTile[];
+  explosions: SupernovaEvent[];
+  constellations: ConstellationEvent[];
+}
+
+const EMPTY_SPECTATOR_FX: SpectatorBoardFx = {
+  moveSeq: 0,
+  placedCells: [],
+  mergedCells: [],
+  mergingTiles: [],
+  explosions: [],
+  constellations: [],
+};
 
 interface AppProps {
   onOpenStats?: () => void;
@@ -447,6 +466,11 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
   const [mySlot, setMySlot] = useState<number>(0);
   const [onlineTurn, setOnlineTurn] = useState<number>(0);
   const [remotePlayers, setRemotePlayers] = useState<RemotePlayer[]>([]);
+  const [cpuFx, setCpuFx] = useState<SpectatorBoardFx>(EMPTY_SPECTATOR_FX);
+  const cpuFxTimerRef = useRef<number | null>(null);
+  const [remoteFxBySlot, setRemoteFxBySlot] = useState<Record<number, SpectatorBoardFx>>({});
+  const remoteFxTimersRef = useRef<Record<number, number>>({});
+  const remoteFxLastSeqRef = useRef<Record<number, number>>({});
   const [mpError, setMpError] = useState<string | null>(null);
   const [peerNotice, setPeerNotice] = useState<string | null>(null);
 
@@ -649,6 +673,107 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
     [],
   );
 
+  const resetSpectatorFx = useCallback(() => {
+    if (cpuFxTimerRef.current !== null) {
+      window.clearTimeout(cpuFxTimerRef.current);
+      cpuFxTimerRef.current = null;
+    }
+    setCpuFx(EMPTY_SPECTATOR_FX);
+    for (const timerId of Object.values(remoteFxTimersRef.current)) {
+      window.clearTimeout(timerId);
+    }
+    remoteFxTimersRef.current = {};
+    remoteFxLastSeqRef.current = {};
+    setRemoteFxBySlot({});
+  }, []);
+
+  const triggerCpuFx = useCallback(
+    (
+      placedCells: PlacedCell[],
+      mergedCells: CellCoord[],
+      mergingTiles: MergingTile[],
+      explosions: SupernovaEvent[],
+      constellations: ConstellationEvent[],
+      chainCount: number,
+    ) => {
+      if (cpuFxTimerRef.current !== null) {
+        window.clearTimeout(cpuFxTimerRef.current);
+        cpuFxTimerRef.current = null;
+      }
+      setCpuFx((prev) => ({
+        moveSeq: prev.moveSeq + 1,
+        placedCells,
+        mergedCells,
+        mergingTiles,
+        explosions,
+        constellations,
+      }));
+      const extraChainMs = Math.max(0, chainCount - 1) * 220;
+      const duration = (explosions.length > 0 ? 1150 : 860) + extraChainMs;
+      cpuFxTimerRef.current = window.setTimeout(() => {
+        cpuFxTimerRef.current = null;
+        setCpuFx((prev) => ({
+          ...prev,
+          placedCells: [],
+          mergedCells: [],
+          mergingTiles: [],
+          explosions: [],
+          constellations: [],
+        }));
+      }, duration);
+    },
+    [],
+  );
+
+  const syncRemotePlayersFx = useCallback((players: RemotePlayer[]) => {
+    for (const p of players) {
+      const fxPayload: RemoteMoveFx | null | undefined = p.lastFx;
+      if (!fxPayload || fxPayload.seq <= 0) continue;
+      const prevSeq = remoteFxLastSeqRef.current[p.slot] ?? 0;
+      if (fxPayload.seq <= prevSeq) continue;
+      remoteFxLastSeqRef.current[p.slot] = fxPayload.seq;
+
+      const existingTimer = remoteFxTimersRef.current[p.slot];
+      if (existingTimer !== undefined) {
+        window.clearTimeout(existingTimer);
+      }
+
+      setRemoteFxBySlot((prev) => ({
+        ...prev,
+        [p.slot]: {
+          moveSeq: fxPayload.seq,
+          placedCells: fxPayload.placedCells ?? [],
+          mergedCells: fxPayload.mergedCells ?? [],
+          mergingTiles: fxPayload.mergingTiles ?? [],
+          explosions: fxPayload.explosions ?? [],
+          constellations: fxPayload.constellations ?? [],
+        },
+      }));
+
+      const hasBlast = (fxPayload.explosions?.length ?? 0) > 0;
+      const extraChainMs = Math.max(0, (fxPayload.chainCount ?? 0) - 1) * 220;
+      const duration = (hasBlast ? 1150 : 860) + extraChainMs;
+      remoteFxTimersRef.current[p.slot] = window.setTimeout(() => {
+        delete remoteFxTimersRef.current[p.slot];
+        setRemoteFxBySlot((prev) => {
+          const cur = prev[p.slot];
+          if (!cur) return prev;
+          return {
+            ...prev,
+            [p.slot]: {
+              ...cur,
+              placedCells: [],
+              mergedCells: [],
+              mergingTiles: [],
+              explosions: [],
+              constellations: [],
+            },
+          };
+        });
+      }, duration);
+    }
+  }, []);
+
   const clearReconnectTimers = useCallback(() => {
     if (reconnectTimerRef.current !== null) {
       window.clearTimeout(reconnectTimerRef.current);
@@ -694,7 +819,8 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
     setIsSpectator(false);
     setSpectatorCount(0);
     setPeekingOpponent(false);
-  }, [clearReconnectTimers]);
+    resetSpectatorFx();
+  }, [clearReconnectTimers, resetSpectatorFx]);
 
   const scheduleReconnectRef = useRef<() => void>(() => {});
 
@@ -834,6 +960,7 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
           setBeatRecordThisRun(false);
           setCursorPos(null);
           setFx(EMPTY_FX);
+          resetSpectatorFx();
 
           if (msg.mode === 'coop' && msg.gameState) {
             beginPendingRun('coop-online');
@@ -942,6 +1069,7 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
 
         if (msg.type === 'peer_reconnected') {
           setRemotePlayers(msg.players);
+          syncRemotePlayersFx(msg.players);
           return;
         }
 
@@ -967,6 +1095,7 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
           setPeerNotice(null);
           setCursorPos(null);
           setFx(EMPTY_FX);
+          resetSpectatorFx();
 
           if (msg.mode === 'coop') {
             setCompEndsAt(null);
@@ -1025,6 +1154,7 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
               lm.pointsGained,
               lm.starsCreated,
               lm.chainCount ?? 0,
+              lm.constellations ?? [],
             );
           }
           return;
@@ -1032,6 +1162,7 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
 
         if (msg.type === 'comp_state') {
           setRemotePlayers(msg.players);
+          syncRemotePlayersFx(msg.players);
           return;
         }
 
@@ -1152,7 +1283,7 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
         }
       };
     },
-    [clearReconnectTimers, triggerFx, updateBestIfNeeded],
+    [clearReconnectTimers, resetSpectatorFx, syncRemotePlayersFx, triggerFx, updateBestIfNeeded],
   );
 
   const attemptReconnect = useCallback(() => {
@@ -1726,6 +1857,18 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
             gameOver: finalState.gameOver,
             lastEvent,
             board: serializeBoard(finalState.board),
+            lockedCells: finalState.lockedCells ?? [],
+            lastFx: {
+              seq: finalState.moves,
+              placedCells: result.placedCells,
+              mergedCells: fxMergedCells,
+              mergingTiles: fxMergingTiles,
+              explosions: fxExplosions,
+              constellations: fxConstellations,
+              pointsGained: fxPointsGained,
+              starsCreated: fxStarsCreated,
+              chainCount: fxChainCount,
+            },
             attacksHandled: true,
           }),
         );
@@ -2019,14 +2162,26 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
         );
         if (!res.placed) return;
         setCpuOpponentState(res.state);
+        triggerCpuFx(
+          res.placedCells,
+          res.mergedCells,
+          res.mergingTiles,
+          res.explosions,
+          res.constellations,
+          res.chainCount,
+        );
         const ev =
           res.explosions.length > 0
-            ? `Supernova +${res.explosionPoints}`
-            : res.starsCreated > 0
-              ? 'Formou ★!'
-              : res.chainCount >= 2
-                ? `Combo ×${res.chainCount}!`
-                : null;
+            ? res.hypernovasCount > 0
+              ? `Hypernova +${res.explosionPoints}`
+              : `Supernova +${res.explosionPoints}`
+            : res.constellations.length > 0
+              ? `Constelação ×${Math.max(...res.constellations.map((c) => c.multiplier))}!`
+              : res.starsCreated > 0
+                ? 'Formou ★!'
+                : res.chainCount >= 2
+                  ? `Combo ×${res.chainCount}!`
+                  : null;
         if (ev) setCpuLastEvent(ev);
 
         const cpuAttacks = buildOutgoingCompAttacks(res, activeCompAttacksRef.current);
@@ -2078,6 +2233,7 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
     profileModalOpen,
     puzzlesModalOpen,
     rulesOpen,
+    triggerCpuFx,
   ]);
 
   const startSoloWithHardMode = (useHard: boolean) => {
@@ -3123,40 +3279,44 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
             {[
               { player: spectatorPlayerA, board: spectatorBoardA, label: 'Jogador 1' },
               { player: spectatorPlayerB, board: spectatorBoardB, label: 'Jogador 2' },
-            ].map(({ player, board, label }, idx) => (
-              <div className="spectator-board-card" key={`spec-board-${idx}`}>
-                <div className="spectator-card-head">
-                  <div className="spectator-card-title">
-                    <span className={`dot ${idx === 0 ? 'dot-p1' : 'dot-p2'}`} />
-                    <strong>{player?.name || label}</strong>
-                    {player?.gameOver && <span className="spectator-done-tag">🏁 FIM</span>}
+            ].map(({ player, board, label }, idx) => {
+              const slotFx = remoteFxBySlot[player?.slot ?? idx] ?? EMPTY_SPECTATOR_FX;
+              return (
+                <div className="spectator-board-card" key={`spec-board-${idx}`}>
+                  <div className="spectator-card-head">
+                    <div className="spectator-card-title">
+                      <span className={`dot ${idx === 0 ? 'dot-p1' : 'dot-p2'}`} />
+                      <strong>{player?.name || label}</strong>
+                      {player?.gameOver && <span className="spectator-done-tag">🏁 FIM</span>}
+                    </div>
+                    <div className="spectator-card-stats">
+                      <span>
+                        <strong>{player?.score ?? 0}</strong> pts
+                      </span>
+                      <span>💥×{player?.supernovas ?? 0}</span>
+                    </div>
                   </div>
-                  <div className="spectator-card-stats">
-                    <span>
-                      <strong>{player?.score ?? 0}</strong> pts
-                    </span>
-                    <span>💥×{player?.supernovas ?? 0}</span>
-                  </div>
+                  {player?.lastEvent && (
+                    <div className="spectator-card-event">{player.lastEvent}</div>
+                  )}
+                  <BoardView
+                    board={board}
+                    lockedCells={player?.lockedCells ?? []}
+                    currentPiece={gameState.currentPiece}
+                    cursorPos={null}
+                    mergedCells={slotFx.mergedCells}
+                    mergingTiles={slotFx.mergingTiles}
+                    placedCells={slotFx.placedCells}
+                    explosions={slotFx.explosions}
+                    constellations={slotFx.constellations}
+                    moveSeq={slotFx.moveSeq}
+                    disabled
+                    onHoverCell={handleHoverCell}
+                    onPlace={handlePlace}
+                  />
                 </div>
-                {player?.lastEvent && (
-                  <div className="spectator-card-event">{player.lastEvent}</div>
-                )}
-                <BoardView
-                  board={board}
-                  currentPiece={gameState.currentPiece}
-                  cursorPos={null}
-                  mergedCells={[]}
-                  mergingTiles={[]}
-                  placedCells={[]}
-                  explosions={[]}
-                  constellations={[]}
-                  moveSeq={0}
-                  disabled
-                  onHoverCell={handleHoverCell}
-                  onPlace={handlePlace}
-                />
-              </div>
-            ))}
+              );
+            })}
           </section>
         ) : (
           <div className={`board-stage ${peekingOpponent ? 'is-peeking-stage' : ''}`}>
@@ -3202,26 +3362,43 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
               )}
             </div>
 
-            <BoardView
-              board={peekingOpponent && opponentBoard ? opponentBoard : gameState.board}
-              blockedCells={peekingOpponent ? [] : gameState.blockedCells}
-              lockedCells={peekingOpponent ? [] : gameState.lockedCells}
-              anomalyCell={peekingOpponent ? null : gameState.anomalyCell}
-              boardGridRef={boardGridRef}
-              currentPiece={gameState.currentPiece}
-              cursorPos={peekingOpponent ? null : cursorPos}
-              mergedCells={peekingOpponent ? [] : fx.mergedCells}
-              mergingTiles={peekingOpponent ? [] : fx.mergingTiles}
-              placedCells={peekingOpponent ? [] : fx.placedCells}
-              explosions={peekingOpponent ? [] : fx.explosions}
-              constellations={peekingOpponent ? [] : fx.constellations}
-              moveSeq={peekingOpponent ? 0 : fx.moveSeq}
-              disabled={boardDisabled}
-              waitingMessage={peekingOpponent ? null : waitingMessage}
-              onHoverCell={handleHoverCell}
-              onPlace={handlePlace}
-              overlay={peekingOpponent ? undefined : overlayNode}
-            />
+            {(() => {
+              const peekFx =
+                activeMode === 'vs-cpu'
+                  ? cpuFx
+                  : opponent
+                    ? (remoteFxBySlot[opponent.slot] ?? EMPTY_SPECTATOR_FX)
+                    : EMPTY_SPECTATOR_FX;
+              const peekLockedCells =
+                activeMode === 'vs-cpu'
+                  ? (cpuOpponentState?.lockedCells ?? [])
+                  : (opponent?.lockedCells ?? []);
+              const peekAnomalyCell =
+                activeMode === 'vs-cpu' ? (cpuOpponentState?.anomalyCell ?? null) : null;
+
+              return (
+                <BoardView
+                  board={peekingOpponent && opponentBoard ? opponentBoard : gameState.board}
+                  blockedCells={peekingOpponent ? [] : gameState.blockedCells}
+                  lockedCells={peekingOpponent ? peekLockedCells : gameState.lockedCells}
+                  anomalyCell={peekingOpponent ? peekAnomalyCell : gameState.anomalyCell}
+                  boardGridRef={boardGridRef}
+                  currentPiece={gameState.currentPiece}
+                  cursorPos={peekingOpponent ? null : cursorPos}
+                  mergedCells={peekingOpponent ? peekFx.mergedCells : fx.mergedCells}
+                  mergingTiles={peekingOpponent ? peekFx.mergingTiles : fx.mergingTiles}
+                  placedCells={peekingOpponent ? peekFx.placedCells : fx.placedCells}
+                  explosions={peekingOpponent ? peekFx.explosions : fx.explosions}
+                  constellations={peekingOpponent ? peekFx.constellations : fx.constellations}
+                  moveSeq={peekingOpponent ? peekFx.moveSeq : fx.moveSeq}
+                  disabled={boardDisabled}
+                  waitingMessage={peekingOpponent ? null : waitingMessage}
+                  onHoverCell={handleHoverCell}
+                  onPlace={handlePlace}
+                  overlay={peekingOpponent ? undefined : overlayNode}
+                />
+              );
+            })()}
           </div>
         )}
 

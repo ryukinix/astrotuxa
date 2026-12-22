@@ -71,6 +71,50 @@ export function sanitizeBoardSnapshot(raw) {
   return out;
 }
 
+function sanitizeLockedCells(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  for (const item of raw.slice(0, 36)) {
+    const r = Number(item?.row);
+    const c = Number(item?.col);
+    const turns = Math.floor(Number(item?.turns) || 0);
+    if (
+      Number.isInteger(r) &&
+      Number.isInteger(c) &&
+      r >= 0 &&
+      r < GRID_SIZE &&
+      c >= 0 &&
+      c < GRID_SIZE &&
+      turns > 0
+    ) {
+      out.push({ row: r, col: c, turns: Math.min(10, turns) });
+    }
+  }
+  return out;
+}
+
+function sanitizeMoveFx(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const seq = Math.max(0, Math.floor(Number(raw.seq) || 0));
+  if (seq <= 0) return null;
+  const placedCells = Array.isArray(raw.placedCells) ? raw.placedCells.slice(0, 4) : [];
+  const mergedCells = Array.isArray(raw.mergedCells) ? raw.mergedCells.slice(0, 12) : [];
+  const mergingTiles = Array.isArray(raw.mergingTiles) ? raw.mergingTiles.slice(0, 36) : [];
+  const explosions = Array.isArray(raw.explosions) ? raw.explosions.slice(0, 6) : [];
+  const constellations = Array.isArray(raw.constellations) ? raw.constellations.slice(0, 6) : [];
+  return {
+    seq,
+    placedCells,
+    mergedCells,
+    mergingTiles,
+    explosions,
+    constellations,
+    pointsGained: Math.max(0, Math.floor(Number(raw.pointsGained) || 0)),
+    starsCreated: Math.max(0, Math.floor(Number(raw.starsCreated) || 0)),
+    chainCount: Math.max(0, Math.floor(Number(raw.chainCount) || 0)),
+  };
+}
+
 function generateReconnectToken() {
   return crypto.randomBytes(16).toString('hex');
 }
@@ -127,6 +171,8 @@ export function createRoomManager(options = {}) {
       connected: Boolean(p.connected),
       lastEvent: p.lastEvent || null,
       board: room.mode === 'comp' ? p.board || null : null,
+      lockedCells: room.mode === 'comp' ? p.lockedCells || [] : [],
+      lastFx: room.mode === 'comp' ? p.lastFx || null : null,
     }));
   }
 
@@ -251,6 +297,12 @@ export function createRoomManager(options = {}) {
     player.lastEvent = payload.lastEvent ? String(payload.lastEvent).slice(0, 64) : null;
     if (payload.board !== undefined) {
       player.board = sanitizeBoardSnapshot(payload.board);
+    }
+    if (payload.lockedCells !== undefined) {
+      player.lockedCells = sanitizeLockedCells(payload.lockedCells);
+    }
+    if (payload.lastFx !== undefined) {
+      player.lastFx = sanitizeMoveFx(payload.lastFx);
     }
 
     // Supernova disruption: legacy fallback when client does not send explicit `comp_attack`.
@@ -431,6 +483,9 @@ export function createRoomManager(options = {}) {
           p.moves = 0;
           p.gameOver = false;
           p.lastEvent = null;
+          p.board = null;
+          p.lockedCells = [];
+          p.lastFx = null;
           p.pendingDisruptions = [];
           p.pendingAttacks = [];
         });
@@ -605,6 +660,7 @@ export function createRoomManager(options = {}) {
             mergedCells: result.mergedCells,
             mergingTiles: result.mergingTiles,
             explosions: result.explosions,
+            constellations: result.constellations,
             starsCreated: result.starsCreated,
             chainCount: result.chainCount,
           },
@@ -693,6 +749,8 @@ export function createRoomManager(options = {}) {
           p.gameOver = false;
           p.lastEvent = null;
           p.board = null;
+          p.lockedCells = [];
+          p.lastFx = null;
           p.pendingDisruptions = [];
           p.pendingAttacks = [];
         });
