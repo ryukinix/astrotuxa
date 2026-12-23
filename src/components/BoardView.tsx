@@ -1,6 +1,7 @@
 import React, { useMemo, useRef } from 'react';
 import {
   GRID_SIZE,
+  STAR_VALUE,
   countAdjacentEmptyPairs,
   previewPlacement,
   resolvePlacementCells,
@@ -161,6 +162,15 @@ export const BoardView: React.FC<BoardViewProps> = React.memo(({
     return null;
   }, [placementPreview]);
 
+  const pivotMap = useMemo(() => {
+    const map = new Map<string, number>();
+    if (!placementPreview || !placementPreview.valid) return map;
+    for (const p of placementPreview.pivotCoords) {
+      map.set(`${p.row},${p.col}`, p.value);
+    }
+    return map;
+  }, [placementPreview]);
+
   const alignHintSet = useMemo(() => {
     const set = new Set<string>();
     if (!placementPreview || !placementPreview.valid) return set;
@@ -182,9 +192,29 @@ export const BoardView: React.FC<BoardViewProps> = React.memo(({
     return set;
   }, [placementPreview]);
 
-  const willMergePreview = Boolean(placementPreview && placementPreview.mergingCoords.length > 0);
+  const doubleFootprint = useMemo(() => {
+    if (!previewCells || previewCells.cells.length !== 2) return null;
+    const [a, b] = previewCells.cells;
+    return {
+      minRow: Math.min(a.row, b.row),
+      minCol: Math.min(a.col, b.col),
+      isVertical: a.col === b.col,
+      valid: previewCells.valid,
+    };
+  }, [previewCells]);
+
+  // Anchor the impact tag on the actual pivot half of a double piece when present.
+  const impactBadgeIndex = useMemo(() => {
+    if (!previewCells) return 0;
+    const pivotIdx = previewCells.cells.findIndex((pc) => pivotMap.has(`${pc.row},${pc.col}`));
+    if (pivotIdx >= 0) return pivotIdx;
+    const blastIdx = previewCells.cells.findIndex((pc) =>
+      supernovaPreviewSet.has(`${pc.row},${pc.col}`),
+    );
+    return blastIdx >= 0 ? blastIdx : 0;
+  }, [previewCells, pivotMap, supernovaPreviewSet]);
+
   const willFormStarPreview = Boolean(placementPreview && placementPreview.willFormStar);
-  const willExplodePreview = Boolean(placementPreview && placementPreview.willExplode);
 
   // Danger State: warn when 3 or fewer adjacent empty pairs remain for double pieces.
   const adjacentEmptyPairs = useMemo(
@@ -354,6 +384,7 @@ export const BoardView: React.FC<BoardViewProps> = React.memo(({
               anomalyCell !== null && anomalyCell.row === r && anomalyCell.col === c;
             const isEmpty = board[r][c] === null && !isBlocked && !isLocked;
             const isCursor = previewKeySet.has(key);
+            const isPivotHint = pivotMap.has(key);
             const isAlignHint = alignHintSet.has(key);
             const isSupernovaPreview = supernovaPreviewSet.has(key);
             const isBlast = blastSet.has(key);
@@ -367,6 +398,7 @@ export const BoardView: React.FC<BoardViewProps> = React.memo(({
               isEmpty && !disabled ? 'board-cell-empty' : '',
               isCursor ? 'board-cell-cursor' : '',
               isAlignHint ? 'board-cell-align-hint' : '',
+              isPivotHint ? 'board-cell-pivot-hint' : '',
               isSupernovaPreview
                 ? placementPreview?.willHypernova
                   ? 'board-cell-hypernova-preview'
@@ -415,37 +447,72 @@ export const BoardView: React.FC<BoardViewProps> = React.memo(({
 
         {/* GPU-accelerated tile, cursor preview, fusion & supernova layer */}
         <div className="tile-layer">
-          {/* Ghost cursor preview (1 or 2 tiles; red tint when blocked) */}
+          {/* Unified 2-cell footprint frame for double pieces (horizontal or vertical) */}
+          {doubleFootprint && (
+            <div
+              className={`double-footprint-frame ${
+                doubleFootprint.isVertical ? 'is-vertical' : 'is-horizontal'
+              } ${doubleFootprint.valid ? 'is-valid' : 'is-invalid'}`}
+              style={
+                {
+                  '--row': doubleFootprint.minRow,
+                  '--col': doubleFootprint.minCol,
+                } as React.CSSProperties
+              }
+              aria-hidden="true"
+            />
+          )}
+
+          {/* Ghost cursor preview (1 or 2 tiles; per-cell merge & pivot highlights) */}
           {previewCells &&
-            previewCells.cells.map((pc, i) => (
-              <div
-                key={`preview-${i}`}
-                className={`tile-slot tile-cursor-preview ${
-                  !previewCells.valid
-                    ? 'tile-cursor-invalid'
-                    : willExplodePreview
-                      ? 'tile-cursor-supernova'
-                      : willFormStarPreview
-                        ? 'tile-cursor-star'
-                        : willMergePreview
-                          ? 'tile-cursor-ready'
-                          : ''
-                }`}
-                style={
-                  {
-                    '--row': pc.row,
-                    '--col': pc.col,
-                  } as React.CSSProperties
-                }
-              >
-                <TileView value={pc.value} />
-                {i === 0 && previewTag && (
-                  <span className={`preview-impact-badge preview-impact-${previewTag.kind}`}>
-                    {previewTag.text}
-                  </span>
-                )}
-              </div>
-            ))}
+            previewCells.cells.map((pc, i) => {
+              const pKey = `${pc.row},${pc.col}`;
+              const pivotResult = pivotMap.get(pKey);
+              const isPivot = pivotResult !== undefined;
+              const isCellMerge = isPivot || alignHintSet.has(pKey);
+              const isCellBlast = supernovaPreviewSet.has(pKey);
+              const isCellStar = isPivot && pivotResult === STAR_VALUE;
+
+              return (
+                <div
+                  key={`preview-${i}`}
+                  className={`tile-slot tile-cursor-preview ${
+                    !previewCells.valid
+                      ? 'tile-cursor-invalid'
+                      : isCellBlast
+                        ? 'tile-cursor-supernova'
+                        : isCellStar
+                          ? 'tile-cursor-star tile-cursor-pivot'
+                          : isPivot
+                            ? 'tile-cursor-ready tile-cursor-pivot'
+                            : isCellMerge
+                              ? 'tile-cursor-ready'
+                              : ''
+                  }`}
+                  style={
+                    {
+                      '--row': pc.row,
+                      '--col': pc.col,
+                    } as React.CSSProperties
+                  }
+                >
+                  <TileView value={pc.value} />
+                  {previewCells.valid && isPivot && (
+                    <>
+                      <span className="pivot-target-ring" aria-hidden="true" />
+                      <span className="pivot-evolve-pill" aria-hidden="true">
+                        {pivotResult === STAR_VALUE ? '→★' : `→${pivotResult}`}
+                      </span>
+                    </>
+                  )}
+                  {i === impactBadgeIndex && previewTag && (
+                    <span className={`preview-impact-badge preview-impact-${previewTag.kind}`}>
+                      {previewTag.text}
+                    </span>
+                  )}
+                </div>
+              );
+            })}
 
           {/* Aligned tiles gliding smoothly into the pivot cell */}
           {mergingTiles.map((mt) => (
@@ -473,6 +540,8 @@ export const BoardView: React.FC<BoardViewProps> = React.memo(({
             const isPlaced = placedIdSet.has(t.id) && !mergedInfo;
             const isPreviewMerge = alignHintSet.has(key);
             const isPreviewBlast = supernovaPreviewSet.has(key);
+            const pivotResult = pivotMap.get(key);
+            const isPreviewPivot = pivotResult !== undefined && !previewKeySet.has(key);
             const isBlackHoleTarget =
               blackHoleMode && cursorPos?.row === t.row && cursorPos?.col === t.col;
 
@@ -484,11 +553,13 @@ export const BoardView: React.FC<BoardViewProps> = React.memo(({
                     ? 'tile-blackhole-target'
                     : isPreviewBlast
                       ? 'tile-preview-supernova'
-                      : isPreviewMerge
-                        ? willFormStarPreview
-                          ? 'tile-preview-star'
-                          : 'tile-preview-merge'
-                        : ''
+                      : isPreviewPivot
+                        ? 'tile-preview-merge tile-cursor-pivot'
+                        : isPreviewMerge
+                          ? willFormStarPreview
+                            ? 'tile-preview-star'
+                            : 'tile-preview-merge'
+                          : ''
                 }`}
                 style={
                   {
@@ -503,6 +574,14 @@ export const BoardView: React.FC<BoardViewProps> = React.memo(({
                   isMerged={Boolean(mergedInfo)}
                   isDebris={Boolean(t.isDebris)}
                 />
+                {isPreviewPivot && (
+                  <>
+                    <span className="pivot-target-ring" aria-hidden="true" />
+                    <span className="pivot-evolve-pill" aria-hidden="true">
+                      {pivotResult === STAR_VALUE ? '→★' : `→${pivotResult}`}
+                    </span>
+                  </>
+                )}
               </div>
             );
           })}

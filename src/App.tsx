@@ -2827,15 +2827,19 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
       let dragged = false;
       let lastOrbitHover = false;
 
+      const isVerticalDouble =
+        piece.kind === 'double' && (((piece.orientation % 4) + 4) % 4 === 1 || ((piece.orientation % 4) + 4) % 4 === 3);
+      const touchLiftPx = isVerticalDouble ? 66 : 52;
+
       const snapAt = (clientX: number, clientY: number) => {
         const rect = cachedGridRect ?? boardGridRef.current?.getBoundingClientRect();
         if (!rect) return null;
         // Keep the touch vertical offset from pushing top-row drags outside the top border.
         const targetY =
           isTouch && clientY >= rect.top - 20 && clientY <= rect.bottom + 20
-            ? Math.max(rect.top + 4, clientY - 52)
+            ? Math.max(rect.top + 4, clientY - touchLiftPx)
             : isTouch
-              ? clientY - 52
+              ? clientY - touchLiftPx
               : clientY;
         return resolvePointerTarget(
           rect,
@@ -2855,7 +2859,7 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
           px <= cachedOrbitRect.right + pad &&
           py >= cachedOrbitRect.top - pad &&
           py <= cachedOrbitRect.bottom + pad;
-        const targetY = isTouch ? clientY - 52 : clientY;
+        const targetY = isTouch ? clientY - touchLiftPx : clientY;
         return hitPoint(clientX, clientY) || hitPoint(clientX, targetY);
       };
 
@@ -2869,7 +2873,7 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
 
       const onMove = (ev: PointerEvent) => {
         const dist = Math.hypot(ev.clientX - startX, ev.clientY - startY);
-        const targetY = isTouch ? ev.clientY - 52 : ev.clientY;
+        const targetY = isTouch ? ev.clientY - touchLiftPx : ev.clientY;
         if (!dragged && dist >= 10) {
           dragged = true;
           dragPosRef.current = { x: ev.clientX, y: targetY };
@@ -3986,7 +3990,7 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
       {isDragging && (
         <div
           ref={dragFloatingRef}
-          className="drag-floating-piece"
+          className={`drag-floating-piece ${cursorPos ? 'is-snapped-on-board' : ''}`}
           style={{
             transform: `translate3d(${dragPosRef.current.x}px, ${dragPosRef.current.y}px, 0) translate(-50%, -50%)`,
           }}

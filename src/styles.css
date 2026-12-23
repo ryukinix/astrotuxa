@@ -461,7 +461,12 @@ input {
   left: 0;
   z-index: 60;
   pointer-events: none;
-  will-change: transform;
+  will-change: transform, opacity;
+  transition: opacity 90ms ease;
+}
+
+.drag-floating-piece.is-snapped-on-board {
+  opacity: 0;
 }
 
 .drag-floating-piece .tile {
@@ -1125,35 +1130,127 @@ input {
 }
 
 .board-cell-cursor {
-  background: rgba(77, 226, 255, 0.16);
-  box-shadow: inset 0 0 0 1.5px rgba(77, 226, 255, 0.75);
+  background: rgba(77, 226, 255, 0.2);
+  box-shadow: inset 0 0 0 1.5px rgba(103, 232, 249, 0.85);
 }
 
 .board-cell-align-hint {
   box-shadow:
-    inset 0 0 0 2px rgba(255, 212, 82, 0.92),
-    0 0 14px rgba(255, 212, 82, 0.45);
+    inset 0 0 0 2px rgba(255, 212, 82, 0.85),
+    0 0 12px rgba(255, 212, 82, 0.35);
+}
+
+.board-cell-pivot-hint {
+  background: rgba(253, 224, 71, 0.18);
+  box-shadow:
+    inset 0 0 0 2px rgba(254, 240, 138, 0.96),
+    0 0 16px rgba(250, 204, 21, 0.55);
+}
+
+/* Unified 2-cell footprint outline so double pieces (especially vertical) clearly show both slots */
+.double-footprint-frame {
+  position: absolute;
+  left: calc(var(--col) * (var(--cell-size) + var(--tile-gap)) - 2px);
+  top: calc(var(--row) * (var(--cell-size) + var(--tile-gap)) - 2px);
+  border-radius: 13px;
+  pointer-events: none;
+  z-index: 4;
+  transition: left 75ms cubic-bezier(0.22, 1, 0.36, 1), top 75ms cubic-bezier(0.22, 1, 0.36, 1), opacity 100ms ease;
+}
+
+.double-footprint-frame.is-horizontal {
+  width: calc(2 * var(--cell-size) + var(--tile-gap) + 4px);
+  height: calc(var(--cell-size) + 4px);
+}
+
+.double-footprint-frame.is-vertical {
+  width: calc(var(--cell-size) + 4px);
+  height: calc(2 * var(--cell-size) + var(--tile-gap) + 4px);
+}
+
+.double-footprint-frame.is-valid {
+  border: 2px solid rgba(103, 232, 249, 0.82);
+  background: rgba(56, 189, 248, 0.08);
+  box-shadow: 0 0 14px rgba(56, 189, 248, 0.32);
+}
+
+.double-footprint-frame.is-invalid {
+  border: 2px dashed rgba(255, 79, 114, 0.88);
+  background: rgba(255, 48, 92, 0.08);
 }
 
 .tile-cursor-preview {
   z-index: 3;
-  opacity: 0.62;
+  opacity: 0.72;
   transition: transform 80ms cubic-bezier(0.22, 1, 0.36, 1), opacity 120ms ease;
   will-change: transform, opacity;
 }
 
 .tile-cursor-preview .tile {
   border-style: dashed;
-  border-color: rgba(160, 240, 255, 0.85);
+  border-color: rgba(160, 240, 255, 0.88);
 }
 
 .tile-cursor-ready {
-  opacity: 0.85;
+  opacity: 0.88;
 }
 
 .tile-cursor-ready .tile {
   border-color: var(--accent-gold);
-  box-shadow: 0 0 16px rgba(255, 212, 82, 0.65);
+  box-shadow: 0 0 16px rgba(255, 212, 82, 0.6);
+}
+
+.tile-cursor-pivot {
+  opacity: 0.96;
+  z-index: 5;
+}
+
+.tile-cursor-pivot .tile {
+  border-style: solid;
+  border-color: #fef08a;
+  box-shadow:
+    0 0 0 2px rgba(254, 240, 138, 0.9),
+    0 0 18px rgba(250, 204, 21, 0.72);
+}
+
+.pivot-target-ring {
+  position: absolute;
+  inset: -3px;
+  border-radius: 13px;
+  border: 2px solid rgba(254, 240, 138, 0.92);
+  pointer-events: none;
+  z-index: 6;
+  animation: pivotRingPulse 850ms ease-in-out infinite alternate;
+}
+
+@keyframes pivotRingPulse {
+  from {
+    opacity: 0.45;
+    transform: scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1.03);
+  }
+}
+
+.pivot-evolve-pill {
+  position: absolute;
+  bottom: -6px;
+  right: -4px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  font-family: 'Orbitron', sans-serif;
+  font-size: 0.58rem;
+  font-weight: 800;
+  line-height: 1.25;
+  letter-spacing: 0.01em;
+  color: #0b1020;
+  background: linear-gradient(135deg, #fef08a, #facc15);
+  border: 1px solid rgba(11, 16, 32, 0.7);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+  z-index: 22;
 }
 
 .tile-cursor-star {
@@ -3361,6 +3458,7 @@ input {
   .gravity-edge-rim,
   .gravity-edge-glow,
   .gravity-chevron,
+  .pivot-target-ring,
   .tile-glyph-star,
   .tile-preview-merge .tile,
   .tile-preview-star .tile,
