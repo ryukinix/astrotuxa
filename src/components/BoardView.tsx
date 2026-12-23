@@ -221,7 +221,7 @@ export const BoardView: React.FC<BoardViewProps> = React.memo(({
     () => countAdjacentEmptyPairs(board, blockedCells),
     [board, blockedCells],
   );
-  const isDanger = !overlay && adjacentEmptyPairs <= 3;
+  const isDanger = !overlay && !disabled && adjacentEmptyPairs <= 3;
 
   // Collect active tiles with coordinates for GPU-accelerated positioning.
   const activeTiles = useMemo(() => {

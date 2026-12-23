@@ -512,6 +512,7 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
   isSpectatorRef.current = isSpectator;
   const [spectatorCount, setSpectatorCount] = useState(0);
   const [peekingOpponent, setPeekingOpponent] = useState(false);
+  const [inspectingEndBoard, setInspectingEndBoard] = useState(false);
   const [compEndsAt, setCompEndsAt] = useState<number | null>(() =>
     restored?.vsCpu?.compFormat === 'blitz' && restored.vsCpu.secondsLeft
       ? Date.now() + restored.vsCpu.secondsLeft * 1000
@@ -2294,12 +2295,17 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
         if (waitingForPeer) closeSocket();
         return true;
       }
+      if (inspectingEndBoard) {
+        setInspectingEndBoard(false);
+        return true;
+      }
       return false;
     });
   }, [
     adventureModalOpen,
     closeSocket,
     dailyModalOpen,
+    inspectingEndBoard,
     mpModalOpen,
     pendingConfirm,
     profileModalOpen,
@@ -3125,6 +3131,19 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
     activeMode === 'vs-cpu' ||
     activeMode === 'autoplay';
 
+  const isGameEnded =
+    gameState.gameOver ||
+    (activeMode === 'adventure' &&
+      Boolean(activeStage) &&
+      (adventureStatus === 'won' || adventureStatus === 'lost')) ||
+    (activeMode === 'puzzle' && Boolean(activePuzzle) && puzzleStatus !== 'playing');
+
+  useEffect(() => {
+    if (!isGameEnded) {
+      setInspectingEndBoard(false);
+    }
+  }, [isGameEnded, activeMode]);
+
   let overlayNode: React.ReactNode = null;
   if (
     activeMode === 'adventure' &&
@@ -3181,6 +3200,13 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
             >
               🗺️ Mapa Estelar
             </button>
+            <button
+              type="button"
+              className="ghost-btn"
+              onClick={() => setInspectingEndBoard(true)}
+            >
+              👁 Ver tabuleiro
+            </button>
           </div>
         </div>
       </div>
@@ -3226,6 +3252,13 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
               onClick={() => setPuzzlesModalOpen(true)}
             >
               Lista de Desafios
+            </button>
+            <button
+              type="button"
+              className="ghost-btn"
+              onClick={() => setInspectingEndBoard(true)}
+            >
+              👁 Ver tabuleiro
             </button>
             <button type="button" className="ghost-btn" onClick={startSolo}>
               Voltar ao Solo
@@ -3301,6 +3334,13 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
                 🏆 Top 10 Diário
               </button>
             )}
+            <button
+              type="button"
+              className="ghost-btn"
+              onClick={() => setInspectingEndBoard(true)}
+            >
+              👁 Ver tabuleiro
+            </button>
             {(activeMode === 'coop-online' || activeMode === 'comp-online') && (
               <button type="button" className="ghost-btn" onClick={startSolo}>
                 Sair da sala
@@ -3727,6 +3767,14 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
                   👁 Espiando <strong>{activeOpponent.name}</strong> ({activeOpponent.score} pts) •
                   Voltar ao meu tabuleiro ↩
                 </button>
+              ) : inspectingEndBoard && isGameEnded ? (
+                <button
+                  type="button"
+                  className="peek-return-bar"
+                  onClick={() => setInspectingEndBoard(false)}
+                >
+                  👁 Tabuleiro final • Voltar ao resultado ↩
+                </button>
               ) : fx.lastBanner ? (
                 <div
                   key={`banner-${fx.bannerSeq}`}
@@ -3793,7 +3841,7 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
                   waitingMessage={peekingOpponent ? null : waitingMessage}
                   onHoverCell={handleHoverCell}
                   onPlace={handlePlace}
-                  overlay={peekingOpponent ? undefined : overlayNode}
+                  overlay={peekingOpponent || inspectingEndBoard ? undefined : overlayNode}
                 />
               );
             })()}
