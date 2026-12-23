@@ -1,11 +1,17 @@
 [
   {
-    "relation": ["delegate_permission/common.handle_all_urls"],
+    "relation": [
+      "delegate_permission/common.handle_all_urls",
+      "delegate_permission/common.get_login_creds"
+    ],
     "target": {
       "namespace": "android_app",
       "package_name": "dev.manoel.astrotuxa",
       "sha256_cert_fingerprints": [
-        "12:83:75:BA:DC:E5:C5:37:67:9C:E5:80:E5:EC:71:9D:42:86:AA:F2:C5:45:81:6B:77:D5:37:2E:47:71:63:5A"
+        "12:83:75:BA:DC:E5:C5:37:67:9C:E5:80:E5:EC:71:9D:42:86:AA:F2:C5:45:81:6B:77:D5:37:2E:47:71:63:5A",
+        "81:5A:1A:42:5E:59:07:6A:99:97:D6:63:9E:9F:07:BD:A9:E1:C4:0D:14:6A:24:93:CB:F2:82:CF:71:45:35:9C",
+        "BC:C8:82:EC:FA:2B:B4:C8:4A:68:D1:2E:81:26:78:C3:DC:14:3E:84:C9:97:BB:1E:C6:E1:26:07:55:97:95:27",
+        "36:C5:35:91:19:DD:DD:60:DC:EF:07:F6:72:49:B5:4F:C0:F3:CD:2B:BE:FC:62:DB:DE:CA:00:1F:4D:86:8C:80"
       ]
     }
   }
