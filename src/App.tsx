@@ -2631,6 +2631,7 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
   };
 
   const handleShareResult = async () => {
+    setInspectingEndBoard(true);
     const text = buildShareSummary({
       isDaily: activeMode === 'daily',
       hardMode: Boolean(gameState.hardMode),
@@ -3200,12 +3201,8 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
             >
               🗺️ Mapa Estelar
             </button>
-            <button
-              type="button"
-              className="ghost-btn"
-              onClick={() => setInspectingEndBoard(true)}
-            >
-              👁 Ver tabuleiro
+            <button type="button" className="secondary-btn" onClick={handleShareResult}>
+              {shareCopied ? 'Copiado ✓' : 'Compartilhar'}
             </button>
           </div>
         </div>
@@ -3253,12 +3250,8 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
             >
               Lista de Desafios
             </button>
-            <button
-              type="button"
-              className="ghost-btn"
-              onClick={() => setInspectingEndBoard(true)}
-            >
-              👁 Ver tabuleiro
+            <button type="button" className="secondary-btn" onClick={handleShareResult}>
+              {shareCopied ? 'Copiado ✓' : 'Compartilhar'}
             </button>
             <button type="button" className="ghost-btn" onClick={startSolo}>
               Voltar ao Solo
@@ -3334,13 +3327,6 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
                 🏆 Top 10 Diário
               </button>
             )}
-            <button
-              type="button"
-              className="ghost-btn"
-              onClick={() => setInspectingEndBoard(true)}
-            >
-              👁 Ver tabuleiro
-            </button>
             {(activeMode === 'coop-online' || activeMode === 'comp-online') && (
               <button type="button" className="ghost-btn" onClick={startSolo}>
                 Sair da sala
@@ -3773,7 +3759,9 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
                   className="peek-return-bar"
                   onClick={() => setInspectingEndBoard(false)}
                 >
-                  👁 Tabuleiro final • Voltar ao resultado ↩
+                  {shareCopied
+                    ? '✓ Copiado • Voltar ao resultado ↩'
+                    : '👁 Tabuleiro final • Voltar ao resultado ↩'}
                 </button>
               ) : fx.lastBanner ? (
                 <div
