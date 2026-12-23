@@ -2449,8 +2449,71 @@ input {
   color: #e0f2fe;
 }
 
+.daily-identity-box {
+  margin-bottom: 10px;
+}
+
+.daily-identity-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.7);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+}
+
+.daily-identity-info {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 0.82rem;
+}
+
+.daily-identity-label {
+  color: var(--text-muted);
+}
+
+.daily-identity-name {
+  color: var(--text-main);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.daily-saved-tag {
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: #6ee7b7;
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(110, 231, 183, 0.35);
+  border-radius: 999px;
+  padding: 1px 7px;
+  white-space: nowrap;
+}
+
+.daily-rename-btn {
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  background: rgba(30, 41, 59, 0.75);
+  color: #e2e8f0;
+  border-radius: 8px;
+  padding: 5px 9px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 0.18s ease, background 0.18s ease;
+}
+
+.daily-rename-btn:hover {
+  border-color: rgba(56, 189, 248, 0.6);
+  background: rgba(30, 41, 59, 0.96);
+}
+
 .daily-submit-form {
-  margin-bottom: 12px;
+  margin-bottom: 0;
 }
 
 .compact-submit-btn {
@@ -2493,6 +2556,11 @@ input {
   background: rgba(15, 23, 42, 0.65);
   border: 1px solid rgba(148, 163, 184, 0.14);
   font-size: 0.84rem;
+}
+
+.daily-rank-row.is-self {
+  background: rgba(14, 52, 86, 0.55);
+  border-color: rgba(56, 189, 248, 0.5);
 }
 
 .daily-rank-pos {

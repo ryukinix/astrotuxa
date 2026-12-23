@@ -78,6 +78,7 @@ import {
   loadDailyHistory,
   recordDailyHistoryEntry,
   saveDailyBest,
+  submitDailyScore,
 } from './game/daily';
 import {
   CURATED_PUZZLES,
@@ -676,6 +677,93 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
     compSecondsLeft,
   ]);
 
+  const dailySyncRef = useRef<{ dateKey: string; score: number; name: string }>({
+    dateKey: '',
+    score: 0,
+    name: '',
+  });
+  const dailySyncTimerRef = useRef<number | null>(null);
+
+  const flushDailyLeaderboardSync = useCallback(
+    (payload?: { score: number; supernovas: number; moves: number }) => {
+      const score = payload
+        ? Math.max(payload.score, dailyBest)
+        : Math.max(activeModeRef.current === 'daily' ? gameStateRef.current.score : 0, dailyBest);
+      if (score <= 0) return;
+
+      const name = playerNameRef.current.trim() || pickRandomAstronomyName();
+      if (!loadPlayerName()) {
+        savePlayerName(name);
+      }
+
+      const last = dailySyncRef.current;
+      if (last.dateKey === dailyInfo.dateKey && last.score >= score && last.name === name) {
+        return;
+      }
+
+      const historyEntry = loadDailyHistory().find((e) => e.dateKey === dailyInfo.dateKey);
+      const supernovas =
+        payload?.supernovas ??
+        (activeModeRef.current === 'daily' && gameStateRef.current.score >= score
+          ? gameStateRef.current.supernovas
+          : (historyEntry?.supernovas ?? gameStateRef.current.supernovas));
+      const moves =
+        payload?.moves ??
+        (activeModeRef.current === 'daily' && gameStateRef.current.score >= score
+          ? gameStateRef.current.moves
+          : (historyEntry?.moves ?? gameStateRef.current.moves));
+
+      dailySyncRef.current = { dateKey: dailyInfo.dateKey, score, name };
+      void submitDailyScore(dailyInfo.dateKey, {
+        name,
+        score,
+        supernovas,
+        moves,
+        clientId: telemetryClientIdRef.current,
+      }).then((res) => {
+        if (!res && dailySyncRef.current.score === score && dailySyncRef.current.name === name) {
+          dailySyncRef.current = { dateKey: '', score: 0, name: '' };
+        }
+      });
+    },
+    [dailyBest, dailyInfo.dateKey],
+  );
+
+  // Auto-submit Daily Challenge score to the Top 10 leaderboard (debounced during play, immediate on game over).
+  useEffect(() => {
+    if (activeMode !== 'daily' || gameState.score <= 0) return;
+    if (dailySyncTimerRef.current !== null) {
+      window.clearTimeout(dailySyncTimerRef.current);
+      dailySyncTimerRef.current = null;
+    }
+    const payload = {
+      score: gameState.score,
+      supernovas: gameState.supernovas,
+      moves: gameState.moves,
+    };
+    if (gameState.gameOver) {
+      flushDailyLeaderboardSync(payload);
+      return;
+    }
+    dailySyncTimerRef.current = window.setTimeout(() => {
+      dailySyncTimerRef.current = null;
+      flushDailyLeaderboardSync(payload);
+    }, 1400);
+    return () => {
+      if (dailySyncTimerRef.current !== null) {
+        window.clearTimeout(dailySyncTimerRef.current);
+        dailySyncTimerRef.current = null;
+      }
+    };
+  }, [
+    activeMode,
+    gameState.score,
+    gameState.supernovas,
+    gameState.moves,
+    gameState.gameOver,
+    flushDailyLeaderboardSync,
+  ]);
+
   // Flush snapshot on background/minimize and freeze offline Blitz timer while backgrounded.
   useEffect(() => {
     const handleBackgroundPause = () => {
@@ -686,6 +774,13 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
         setCompSecondsLeft(remaining);
       }
       persistSessionRef.current();
+      if (activeModeRef.current === 'daily' && gameStateRef.current.score > 0) {
+        flushDailyLeaderboardSync({
+          score: gameStateRef.current.score,
+          supernovas: gameStateRef.current.supernovas,
+          moves: gameStateRef.current.moves,
+        });
+      }
     };
 
     const handleForegroundResume = () => {
@@ -726,7 +821,7 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
       removeNativePause();
       removeNativeResume();
     };
-  }, [compFormat, compEndsAt]);
+  }, [compFormat, compEndsAt, flushDailyLeaderboardSync]);
 
   const updateBestIfNeeded = useCallback(
     (score: number, supernovas = 0, moves = 0, isHard = false) => {
@@ -3978,12 +4073,20 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
       <DailyLeaderboardModal
         open={dailyModalOpen}
         dailyInfo={dailyInfo}
-        currentScore={gameState.score}
+        clientId={telemetryClientIdRef.current}
+        currentScore={activeMode === 'daily' ? gameState.score : 0}
         dailyBest={dailyBest}
         supernovas={gameState.supernovas}
         moves={gameState.moves}
         defaultName={playerName}
         onNameChange={handleNameChange}
+        onSynced={(syncedName, syncedScore) => {
+          dailySyncRef.current = {
+            dateKey: dailyInfo.dateKey,
+            score: syncedScore,
+            name: syncedName,
+          };
+        }}
         onClose={() => setDailyModalOpen(false)}
       />
 

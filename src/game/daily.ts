@@ -725,7 +725,14 @@ export async function fetchDailyLeaderboard(dateKey: string): Promise<DailyLeade
 
 export async function submitDailyScore(
   dateKey: string,
-  payload: { name: string; score: number; supernovas: number; moves: number },
+  payload: {
+    name: string;
+    score: number;
+    supernovas: number;
+    moves: number;
+    clientId?: string;
+    previousName?: string;
+  },
 ): Promise<DailyLeaderboardEntry[] | null> {
   try {
     const res = await fetch(getDailyApiUrl(dateKey), {

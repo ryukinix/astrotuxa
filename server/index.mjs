@@ -41,8 +41,19 @@ const MAX_DAILY_ENTRIES = 10;
 const MAX_DAILY_DAYS = 30;
 const DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
-/** @type {Record<string, Array<{ name: string; score: number; supernovas: number; moves: number; updatedAt: number }>>} */
+/** @type {Record<string, Array<{ name: string; score: number; supernovas: number; moves: number; updatedAt: number; clientId?: string }>>} */
 let dailyLeaderboards = {};
+const CLIENT_ID_RE = /^[a-zA-Z0-9_-]{4,48}$/;
+
+function toPublicDailyEntries(entries) {
+  return (entries || []).map((e) => ({
+    name: e.name,
+    score: e.score,
+    supernovas: e.supernovas,
+    moves: e.moves,
+    updatedAt: e.updatedAt,
+  }));
+}
 
 function loadDailyLeaderboards() {
   try {
@@ -104,7 +115,7 @@ function handleDailyApi(req, res, dateKey) {
   }
 
   if (req.method === 'GET') {
-    const entries = dailyLeaderboards[dateKey] || [];
+    const entries = toPublicDailyEntries(dailyLeaderboards[dateKey] || []);
     sendJson(res, 200, { dateKey, entries }, true);
     return;
   }
@@ -119,36 +130,79 @@ function handleDailyApi(req, res, dateKey) {
       try {
         const parsed = JSON.parse(body || '{}');
         const name = sanitizeName(parsed.name, 'Viajante');
+        const previousName =
+          typeof parsed.previousName === 'string' && parsed.previousName.trim()
+            ? sanitizeName(parsed.previousName, '')
+            : '';
+        const rawClientId = typeof parsed.clientId === 'string' ? parsed.clientId.trim() : '';
+        const clientId = CLIENT_ID_RE.test(rawClientId) ? rawClientId : '';
         const score = Math.max(0, Math.min(9_999_999, Math.floor(Number(parsed.score) || 0)));
         const supernovas = Math.max(0, Math.min(999, Math.floor(Number(parsed.supernovas) || 0)));
         const moves = Math.max(0, Math.min(9999, Math.floor(Number(parsed.moves) || 0)));
-
-        if (score <= 0) {
-          sendJson(res, 400, { error: 'Score must be greater than zero.' }, true);
-          return;
-        }
 
         const list = Array.isArray(dailyLeaderboards[dateKey])
           ? dailyLeaderboards[dateKey].slice()
           : [];
         const normalized = name.toLocaleLowerCase('pt-BR');
-        const existingIdx = list.findIndex(
-          (e) => e.name.toLocaleLowerCase('pt-BR') === normalized,
-        );
+        const prevNormalized = previousName ? previousName.toLocaleLowerCase('pt-BR') : '';
+
+        let existingIdx = -1;
+        if (clientId) {
+          existingIdx = list.findIndex((e) => e.clientId && e.clientId === clientId);
+        }
+        if (existingIdx < 0 && prevNormalized) {
+          existingIdx = list.findIndex(
+            (e) =>
+              (!e.clientId || e.clientId === clientId) &&
+              e.name.toLocaleLowerCase('pt-BR') === prevNormalized,
+          );
+        }
+        if (existingIdx < 0) {
+          existingIdx = list.findIndex(
+            (e) =>
+              (!e.clientId || !clientId || e.clientId === clientId) &&
+              e.name.toLocaleLowerCase('pt-BR') === normalized,
+          );
+        }
+
+        if (score <= 0 && existingIdx < 0) {
+          sendJson(res, 200, { dateKey, entries: toPublicDailyEntries(list) }, true);
+          return;
+        }
 
         if (existingIdx >= 0) {
-          if (score > list[existingIdx].score) {
-            list[existingIdx] = { name, score, supernovas, moves, updatedAt: Date.now() };
-          }
+          const prev = list[existingIdx];
+          const bestScore = Math.max(prev.score, score);
+          const improved = score > prev.score;
+          list[existingIdx] = {
+            name,
+            score: bestScore,
+            supernovas: improved ? supernovas : Math.max(prev.supernovas, supernovas),
+            moves: improved ? moves : prev.moves,
+            updatedAt: improved ? Date.now() : prev.updatedAt,
+            ...(clientId ? { clientId } : prev.clientId ? { clientId: prev.clientId } : {}),
+          };
         } else {
-          list.push({ name, score, supernovas, moves, updatedAt: Date.now() });
+          list.push({
+            name,
+            score,
+            supernovas,
+            moves,
+            updatedAt: Date.now(),
+            ...(clientId ? { clientId } : {}),
+          });
         }
 
         list.sort((a, b) => b.score - a.score || b.supernovas - a.supernovas || a.updatedAt - b.updatedAt);
         dailyLeaderboards[dateKey] = list.slice(0, MAX_DAILY_ENTRIES);
         saveDailyLeaderboards();
 
-        sendJson(res, 200, { dateKey, entries: dailyLeaderboards[dateKey] }, true);
+        sendJson(
+          res,
+          200,
+          { dateKey, entries: toPublicDailyEntries(dailyLeaderboards[dateKey]) },
+          true,
+        );
       } catch {
         sendJson(res, 400, { error: 'Invalid JSON payload.' }, true);
       }

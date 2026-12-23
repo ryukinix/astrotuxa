@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   fetchDailyLeaderboard,
   getDailyModifierTags,
@@ -11,71 +11,136 @@ import { pickRandomAstronomyName } from '../game/astronomyNames';
 interface DailyLeaderboardModalProps {
   open: boolean;
   dailyInfo: DailyChallengeInfo;
+  clientId: string;
   currentScore: number;
   dailyBest: number;
   supernovas: number;
   moves: number;
   defaultName: string;
   onNameChange: (name: string) => void;
+  onSynced?: (name: string, score: number) => void;
   onClose: () => void;
 }
 
 export const DailyLeaderboardModal: React.FC<DailyLeaderboardModalProps> = ({
   open,
   dailyInfo,
+  clientId,
   currentScore,
   dailyBest,
   supernovas,
   moves,
   defaultName,
   onNameChange,
+  onSynced,
   onClose,
 }) => {
   const [entries, setEntries] = useState<DailyLeaderboardEntry[]>([]);
   const [loading, setLoading] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  const [submitStatus, setSubmitStatus] = useState<string | null>(null);
-  const [name, setName] = useState(defaultName);
+  const [editingName, setEditingName] = useState(false);
+  const [savingName, setSavingName] = useState(false);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [draftName, setDraftName] = useState(defaultName);
+
+  const bestScoreToday = Math.max(currentScore, dailyBest);
+  const latestPropsRef = useRef({
+    bestScoreToday,
+    clientId,
+    defaultName,
+    moves,
+    supernovas,
+    onSynced,
+  });
+  latestPropsRef.current = {
+    bestScoreToday,
+    clientId,
+    defaultName,
+    moves,
+    supernovas,
+    onSynced,
+  };
 
   useEffect(() => {
-    setName(defaultName);
+    setDraftName(defaultName);
   }, [defaultName]);
 
   useEffect(() => {
-    if (!open) return;
-    setSubmitStatus(null);
+    if (!open) {
+      setEditingName(false);
+      setStatusMessage(null);
+      return;
+    }
+
+    let cancelled = false;
     setLoading(true);
-    void fetchDailyLeaderboard(dailyInfo.dateKey).then((list) => {
-      setEntries(list);
-      setLoading(false);
-    });
+    setStatusMessage(null);
+
+    const loadAndSync = async () => {
+      const snap = latestPropsRef.current;
+      if (snap.bestScoreToday > 0) {
+        const cleanName = snap.defaultName.trim() || pickRandomAstronomyName();
+        const synced = await submitDailyScore(dailyInfo.dateKey, {
+          name: cleanName,
+          score: snap.bestScoreToday,
+          supernovas: snap.supernovas,
+          moves: snap.moves,
+          clientId: snap.clientId,
+        });
+        if (!cancelled && synced) {
+          setEntries(synced);
+          setLoading(false);
+          snap.onSynced?.(cleanName, snap.bestScoreToday);
+          return;
+        }
+      }
+      const list = await fetchDailyLeaderboard(dailyInfo.dateKey);
+      if (!cancelled) {
+        setEntries(list);
+        setLoading(false);
+      }
+    };
+
+    void loadAndSync();
+    return () => {
+      cancelled = true;
+    };
   }, [open, dailyInfo.dateKey]);
 
   if (!open) return null;
 
-  const submittableScore = Math.max(currentScore, dailyBest);
-
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleRenameSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (submittableScore <= 0 || submitting) return;
-    const cleanName = name.trim() || pickRandomAstronomyName();
+    if (savingName) return;
+    const cleanName = draftName.trim() || pickRandomAstronomyName();
+    const prevName = defaultName;
     onNameChange(cleanName);
-    setSubmitting(true);
-    setSubmitStatus(null);
+    setDraftName(cleanName);
+    setSavingName(true);
+    setStatusMessage(null);
+
     const updated = await submitDailyScore(dailyInfo.dateKey, {
       name: cleanName,
-      score: submittableScore,
+      previousName: prevName,
+      score: bestScoreToday,
       supernovas,
       moves,
+      clientId,
     });
-    setSubmitting(false);
+
+    setSavingName(false);
+    setEditingName(false);
     if (updated) {
       setEntries(updated);
-      setSubmitStatus('Pontuação registrada no Top 10!');
+      if (bestScoreToday > 0) {
+        onSynced?.(cleanName, bestScoreToday);
+      }
+      setStatusMessage('Apelido atualizado!');
     } else {
-      setSubmitStatus('Não foi possível enviar agora.');
+      setStatusMessage('Apelido salvo localmente.');
     }
   };
+
+  const normalizedSelf = defaultName.trim().toLocaleLowerCase('pt-BR');
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
@@ -103,51 +168,100 @@ export const DailyLeaderboardModal: React.FC<DailyLeaderboardModalProps> = ({
             </div>
           </div>
 
-          {submittableScore > 0 && (
-            <form className="daily-submit-form" onSubmit={handleSubmit}>
-              <div className="name-input-row">
-                <input
-                  type="text"
-                  maxLength={16}
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="Seu apelido"
-                  aria-label="Apelido para o ranking"
-                />
+          <div className="daily-identity-box">
+            {!editingName ? (
+              <div className="daily-identity-bar">
+                <div className="daily-identity-info">
+                  <span className="daily-identity-label">Você:</span>
+                  <strong className="daily-identity-name">{defaultName}</strong>
+                  {bestScoreToday > 0 && (
+                    <span className="daily-saved-tag" title="Pontuação sincronizada automaticamente">
+                      ✓ Salvo
+                    </span>
+                  )}
+                </div>
                 <button
                   type="button"
-                  className="shuffle-name-btn"
-                  title="Sortear nome astronômico"
-                  onClick={() => setName(pickRandomAstronomyName(name))}
+                  className="daily-rename-btn"
+                  onClick={() => {
+                    setDraftName(defaultName);
+                    setEditingName(true);
+                    setStatusMessage(null);
+                  }}
                 >
-                  🎲
-                </button>
-                <button type="submit" className="primary-btn compact-submit-btn" disabled={submitting}>
-                  {submitting ? '...' : `Enviar ${submittableScore.toLocaleString('pt-BR')}`}
+                  ✏️ Renomear
                 </button>
               </div>
-              {submitStatus && <p className="daily-submit-status">{submitStatus}</p>}
-            </form>
-          )}
+            ) : (
+              <form className="daily-submit-form" onSubmit={handleRenameSubmit}>
+                <div className="name-input-row">
+                  <input
+                    type="text"
+                    maxLength={16}
+                    value={draftName}
+                    onChange={(e) => setDraftName(e.target.value)}
+                    placeholder="Novo apelido"
+                    aria-label="Novo apelido para o ranking"
+                    autoFocus
+                  />
+                  <button
+                    type="button"
+                    className="shuffle-name-btn"
+                    title="Sortear nome astronômico"
+                    onClick={() => setDraftName(pickRandomAstronomyName(draftName))}
+                  >
+                    🎲
+                  </button>
+                  <button
+                    type="submit"
+                    className="primary-btn compact-submit-btn"
+                    disabled={savingName}
+                  >
+                    {savingName ? '...' : 'Salvar'}
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    onClick={() => {
+                      setDraftName(defaultName);
+                      setEditingName(false);
+                    }}
+                    aria-label="Cancelar"
+                  >
+                    ✕
+                  </button>
+                </div>
+              </form>
+            )}
+            {statusMessage && <p className="daily-submit-status">{statusMessage}</p>}
+          </div>
 
           {loading ? (
             <p className="daily-empty-note">Carregando ranking...</p>
           ) : entries.length === 0 ? (
             <p className="daily-empty-note">
-              Nenhuma pontuação registrada hoje ainda. Seja o primeiro no Top 10!
+              Nenhuma pontuação registrada hoje ainda. Jogue o Diário para estrear no Top 10!
             </p>
           ) : (
             <ol className="daily-rank-list">
-              {entries.map((entry, idx) => (
-                <li key={`${entry.name}-${idx}`} className="daily-rank-row">
-                  <span className="daily-rank-pos">#{idx + 1}</span>
-                  <span className="daily-rank-name">{entry.name}</span>
-                  <span className="daily-rank-meta">💥×{entry.supernovas}</span>
-                  <strong className="daily-rank-score">
-                    {entry.score.toLocaleString('pt-BR')}
-                  </strong>
-                </li>
-              ))}
+              {entries.map((entry, idx) => {
+                const isSelf =
+                  normalizedSelf.length > 0 &&
+                  entry.name.toLocaleLowerCase('pt-BR') === normalizedSelf;
+                return (
+                  <li
+                    key={`${entry.name}-${idx}`}
+                    className={`daily-rank-row ${isSelf ? 'is-self' : ''}`}
+                  >
+                    <span className="daily-rank-pos">#{idx + 1}</span>
+                    <span className="daily-rank-name">{entry.name}</span>
+                    <span className="daily-rank-meta">💥×{entry.supernovas}</span>
+                    <strong className="daily-rank-score">
+                      {entry.score.toLocaleString('pt-BR')}
+                    </strong>
+                  </li>
+                );
+              })}
             </ol>
           )}
         </div>
