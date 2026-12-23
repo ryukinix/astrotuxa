@@ -205,3 +205,51 @@ export function registerAppResumeHandler(onResume: () => void): () => void {
     }
   };
 }
+
+/**
+ * Listen for Android app moving to background / pausing via Capacitor App plugin.
+ * Fires on both `pause` (Activity.onPause) and `appStateChange({ isActive: false })`
+ * so active game sessions are flushed before Android's LMK can reclaim the WebView.
+ */
+export function registerAppPauseHandler(onPause: () => void): () => void {
+  if (!Capacitor.isNativePlatform()) return () => {};
+  let removed = false;
+  let stateHandle: { remove: () => Promise<void> } | null = null;
+  let pauseHandle: { remove: () => Promise<void> } | null = null;
+
+  void CapApp.addListener('appStateChange', ({ isActive }) => {
+    if (!removed && !isActive) {
+      onPause();
+    }
+  }).then((listener) => {
+    if (removed) {
+      void listener.remove();
+    } else {
+      stateHandle = listener;
+    }
+  });
+
+  void CapApp.addListener('pause', () => {
+    if (!removed) {
+      onPause();
+    }
+  }).then((listener) => {
+    if (removed) {
+      void listener.remove();
+    } else {
+      pauseHandle = listener;
+    }
+  });
+
+  return () => {
+    removed = true;
+    if (stateHandle) {
+      void stateHandle.remove();
+      stateHandle = null;
+    }
+    if (pauseHandle) {
+      void pauseHandle.remove();
+      pauseHandle = null;
+    }
+  };
+}

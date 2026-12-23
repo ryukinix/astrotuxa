@@ -23,6 +23,7 @@ import {
   type GravityDirection,
   type GravityResult,
   type PlacedCell,
+  type SeededRng,
 } from '../../shared/engine.mjs';
 import { getPublicOrigin } from './multiplayer';
 import type { StarSystem } from './starSystems';
@@ -341,7 +342,7 @@ function buildDailyPhenomenon(dayNumber: number, seed: number): DailyPhenomenon 
  * Derive a deterministic secondary RNG for daily dynamic events (anomalies, debris, freezes)
  * so piece generation order remains independent of event spawns.
  */
-export function createDailyEventRng(seed: number): () => number {
+export function createDailyEventRng(seed: number): SeededRng {
   return createSeededRng(((seed ^ 0x9e3779b9) >>> 0) || 1);
 }
 

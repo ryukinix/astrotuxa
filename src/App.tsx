@@ -6,6 +6,7 @@ import {
   clearOneDebrisTile,
   createInitialState,
   createSeededRng,
+  createSeededRngFromState,
   injectDebrisTile,
   placeTile,
   rotatePiece,
@@ -104,11 +105,21 @@ import { getStarSystemForSupernovas } from './game/starSystems';
 import {
   parseInviteUrl,
   registerAndroidBackHandler,
+  registerAppPauseHandler,
   registerAppResumeHandler,
   registerDeepLinkHandler,
   shareOrCopy,
   triggerHaptic,
 } from './game/native';
+import {
+  clearActiveSession,
+  extractRngState,
+  hasRestorableProgress,
+  isPersistableMode,
+  loadActiveSession,
+  saveActiveSession,
+  type SavedGameSession,
+} from './game/session';
 import {
   createRunId,
   detectPlatform,
@@ -238,20 +249,33 @@ function resolveStatsMode(mode: ActiveMode, useHardMode: boolean): StatsMode {
 }
 
 export const App: React.FC<AppProps> = ({ onOpenStats }) => {
-  const [activeMode, setActiveMode] = useState<ActiveMode>('solo');
-  const [gameState, setGameState] = useState<GameState>(() => createInitialState());
+  const [boot] = useState(() => {
+    const daily = getDailyChallengeInfo();
+    const restored = loadActiveSession(daily.dateKey);
+    return { daily, restored };
+  });
+  const dailyInfo = boot.daily;
+  const restored = boot.restored;
+
+  const [activeMode, setActiveMode] = useState<ActiveMode>(() => restored?.mode ?? 'solo');
+  const [gameState, setGameState] = useState<GameState>(
+    () => restored?.gameState ?? createInitialState(),
+  );
   const telemetryClientIdRef = useRef<string>(getOrCreateClientId());
   const telemetryPlatformRef = useRef(detectPlatform());
   const seenModesSessionRef = useRef<Set<StatsMode>>(new Set());
   const activeRunRef = useRef<ActiveRunTracker | null>({
     runId: createRunId(),
-    mode: 'solo',
+    mode: restored
+      ? resolveStatsMode(restored.mode, Boolean(restored.gameState.hardMode))
+      : 'solo',
+    stageId: restored?.adventureStageId,
     started: false,
     ended: false,
     startedAtMs: Date.now(),
-    moves: 0,
-    score: 0,
-    supernovas: 0,
+    moves: restored?.gameState.moves ?? 0,
+    score: restored?.gameState.score ?? 0,
+    supernovas: restored?.gameState.supernovas ?? 0,
     hypernovas: 0,
     constellations: 0,
     maxCombo: 0,
@@ -397,20 +421,28 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
   const [hardBestScore, setHardBestScore] = useState<number>(() => loadHardBestScore());
   const [profileStats, setProfileStats] = useState<ProfileStats>(() => loadProfileStats());
   const [onboarded, setOnboarded] = useState<boolean>(() => loadOnboarded());
-  const [dailyInfo] = useState(() => getDailyChallengeInfo());
-  const [dailyBest, setDailyBest] = useState<number>(() =>
-    loadDailyBest(getDailyChallengeInfo().dateKey),
-  );
+  const [dailyBest, setDailyBest] = useState<number>(() => loadDailyBest(dailyInfo.dateKey));
   const [dailyStreak, setDailyStreak] = useState<number>(() =>
-    computeDailyStreak(loadDailyHistory(), getDailyChallengeInfo().dateKey),
+    computeDailyStreak(loadDailyHistory(), dailyInfo.dateKey),
   );
   const [shareCopied, setShareCopied] = useState(false);
   const [beatRecordThisRun, setBeatRecordThisRun] = useState(false);
-  const [bestMove, setBestMove] = useState<{ points: number; move: number } | null>(null);
+  const [bestMove, setBestMove] = useState<{ points: number; move: number } | null>(
+    () => restored?.bestMove ?? null,
+  );
   useEffect(() => {
     if (gameState.moves === 0) setBestMove(null);
   }, [gameState.moves]);
-  const [fx, setFx] = useState<FxState>(EMPTY_FX);
+  const [fx, setFx] = useState<FxState>(() =>
+    restored
+      ? {
+          ...EMPTY_FX,
+          bannerSeq: 1,
+          lastBanner: '♻️ Partida restaurada',
+          bannerTone: 'const',
+        }
+      : EMPTY_FX,
+  );
   const [muted, setMuted] = useState<boolean>(() => loadMuted());
   const [rulesOpen, setRulesOpen] = useState(false);
   const [dailyModalOpen, setDailyModalOpen] = useState(false);
@@ -420,9 +452,15 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
   const [adventureProgress, setAdventureProgress] = useState<AdventureProgressMap>(() =>
     loadAdventureProgress(),
   );
-  const [activeStage, setActiveStage] = useState<AdventureStage | null>(null);
+  const [activeStage, setActiveStage] = useState<AdventureStage | null>(() =>
+    restored?.mode === 'adventure'
+      ? (ADVENTURE_STAGES.find((s) => s.id === restored.adventureStageId) ?? null)
+      : null,
+  );
   const [adventureMetrics, setAdventureMetrics] = useState<AdventureMetrics>(() =>
-    createInitialAdventureMetrics(),
+    restored?.mode === 'adventure' && restored.adventureMetrics
+      ? restored.adventureMetrics
+      : createInitialAdventureMetrics(),
   );
   const [adventureStatus, setAdventureStatus] = useState<'playing' | 'finishing' | 'won' | 'lost'>('playing');
   const [adventureStarsEarned, setAdventureStarsEarned] = useState<number>(0);
@@ -432,35 +470,55 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
     confirmLabel: string;
     onConfirm: () => void;
   } | null>(null);
-  const [cpuDifficulty, setCpuDifficulty] = useState<CpuDifficulty>('medium');
+  const [cpuDifficulty, setCpuDifficulty] = useState<CpuDifficulty>(
+    () => restored?.vsCpu?.difficulty ?? 'medium',
+  );
   const [cpuAutoSpeedMs, setCpuAutoSpeedMs] = useState<number>(500);
   const [cpuAutoPaused, setCpuAutoPaused] = useState<boolean>(false);
-  const [cpuOpponentState, setCpuOpponentState] = useState<GameState | null>(null);
+  const [cpuOpponentState, setCpuOpponentState] = useState<GameState | null>(
+    () => restored?.vsCpu?.opponentState ?? null,
+  );
   const [cpuLastEvent, setCpuLastEvent] = useState<string | null>(null);
-  const [activePuzzle, setActivePuzzle] = useState<CuratedPuzzle | null>(null);
+  const [activePuzzle, setActivePuzzle] = useState<CuratedPuzzle | null>(() =>
+    restored?.mode === 'puzzle'
+      ? (CURATED_PUZZLES.find((p) => p.id === restored.puzzleId) ?? null)
+      : null,
+  );
   const [puzzleStatus, setPuzzleStatus] = useState<'playing' | 'won' | 'lost'>('playing');
   const [solvedPuzzleIds, setSolvedPuzzleIds] = useState<string[]>(() => loadSolvedPuzzleIds());
-  const [hardMode, setHardMode] = useState(false);
+  const [hardMode, setHardMode] = useState<boolean>(() =>
+    restored?.mode === 'solo' ? Boolean(restored.gameState.hardMode) : false,
+  );
   const [roomHardMode, setRoomHardMode] = useState(false);
 
   // Local Co-op state
-  const [localTurn, setLocalTurn] = useState<0 | 1>(0);
+  const [localTurn, setLocalTurn] = useState<0 | 1>(() => restored?.localTurn ?? 0);
 
   // Online Multiplayer state
   const [mpModalOpen, setMpModalOpen] = useState(false);
   const [mpModalMode, setMpModalMode] = useState<MultiplayerMode>('comp');
-  const [compFormat, setCompFormat] = useState<CompFormat>('survival');
-  const [compAttacks, setCompAttacks] = useState<CompAttackOptions>(() => ({
-    ...DEFAULT_COMP_ATTACKS,
-  }));
-  const activeCompAttacksRef = useRef<CompAttackOptions>({ ...DEFAULT_COMP_ATTACKS });
+  const [compFormat, setCompFormat] = useState<CompFormat>(
+    () => restored?.vsCpu?.compFormat ?? 'survival',
+  );
+  const [compAttacks, setCompAttacks] = useState<CompAttackOptions>(() =>
+    restored?.vsCpu?.compAttacks ? { ...restored.vsCpu.compAttacks } : { ...DEFAULT_COMP_ATTACKS },
+  );
+  const activeCompAttacksRef = useRef<CompAttackOptions>(
+    restored?.vsCpu?.compAttacks ? { ...restored.vsCpu.compAttacks } : { ...DEFAULT_COMP_ATTACKS },
+  );
   const [isSpectator, setIsSpectator] = useState(false);
   const isSpectatorRef = useRef(false);
   isSpectatorRef.current = isSpectator;
   const [spectatorCount, setSpectatorCount] = useState(0);
   const [peekingOpponent, setPeekingOpponent] = useState(false);
-  const [compEndsAt, setCompEndsAt] = useState<number | null>(null);
-  const [compSecondsLeft, setCompSecondsLeft] = useState<number | null>(null);
+  const [compEndsAt, setCompEndsAt] = useState<number | null>(() =>
+    restored?.vsCpu?.compFormat === 'blitz' && restored.vsCpu.secondsLeft
+      ? Date.now() + restored.vsCpu.secondsLeft * 1000
+      : null,
+  );
+  const [compSecondsLeft, setCompSecondsLeft] = useState<number | null>(
+    () => restored?.vsCpu?.secondsLeft ?? null,
+  );
   const [playerName, setPlayerName] = useState<string>(
     () => loadPlayerName() || pickRandomAstronomyName(),
   );
@@ -498,9 +556,19 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
   activeModeRef.current = activeMode;
   const playerNameRef = useRef(playerName);
   playerNameRef.current = playerName;
-  const rngRef = useRef<() => number>(Math.random);
-  const dailyEventRngRef = useRef<() => number>(Math.random);
-  const cpuRngRef = useRef<() => number>(Math.random);
+  const rngRef = useRef<() => number>(
+    restored?.rngState != null ? createSeededRngFromState(restored.rngState) : Math.random,
+  );
+  const dailyEventRngRef = useRef<() => number>(
+    restored?.dailyEventRngState != null
+      ? createSeededRngFromState(restored.dailyEventRngState)
+      : Math.random,
+  );
+  const cpuRngRef = useRef<() => number>(
+    restored?.vsCpu?.cpuRngState != null
+      ? createSeededRngFromState(restored.vsCpu.cpuRngState)
+      : Math.random,
+  );
   const fxTimerRef = useRef<number | null>(null);
   const bannerTimerRef = useRef<number | null>(null);
   const adventureEndTimerRef = useRef<number | null>(null);
@@ -510,6 +578,155 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
   const lastWheelRef = useRef<number>(0);
   const mutedRef = useRef(muted);
   mutedRef.current = muted;
+
+  // Auto-dismiss the discrete "Partida restaurada" banner after cold-start recovery.
+  useEffect(() => {
+    if (!restored) return;
+    bannerTimerRef.current = window.setTimeout(() => {
+      setFx((prev) =>
+        prev.lastBanner === '♻️ Partida restaurada' ? { ...prev, lastBanner: null } : prev,
+      );
+    }, 2400);
+    return () => {
+      if (bannerTimerRef.current !== null) {
+        window.clearTimeout(bannerTimerRef.current);
+      }
+    };
+  }, [restored]);
+
+  // Keep a synchronous snapshot builder ref for continuous auto-save and Android/browser pause flushes.
+  const persistSessionRef = useRef<() => void>(() => {});
+  const blitzPausedRemainingRef = useRef<number | null>(null);
+
+  persistSessionRef.current = () => {
+    if (
+      !hasRestorableProgress({
+        mode: activeMode,
+        gameState,
+        adventureStatus,
+        puzzleStatus,
+        cpuOpponentState,
+      })
+    ) {
+      if (isPersistableMode(activeMode)) {
+        clearActiveSession();
+      }
+      return;
+    }
+
+    if (!isPersistableMode(activeMode)) return;
+
+    const snapshot: SavedGameSession = {
+      version: 1,
+      savedAt: Date.now(),
+      mode: activeMode,
+      gameState,
+      bestMove,
+      rngState: extractRngState(rngRef.current),
+    };
+
+    if (activeMode === 'daily') {
+      snapshot.dailyDateKey = dailyInfo.dateKey;
+      snapshot.dailyEventRngState = extractRngState(dailyEventRngRef.current);
+    } else if (activeMode === 'adventure' && activeStage) {
+      snapshot.adventureStageId = activeStage.id;
+      snapshot.adventureMetrics = adventureMetrics;
+    } else if (activeMode === 'puzzle' && activePuzzle) {
+      snapshot.puzzleId = activePuzzle.id;
+    } else if (activeMode === 'coop-local') {
+      snapshot.localTurn = localTurn;
+    } else if (activeMode === 'vs-cpu' && cpuOpponentState) {
+      const remainingSec =
+        compFormat === 'blitz'
+          ? blitzPausedRemainingRef.current ??
+            (compEndsAt !== null
+              ? Math.max(1, Math.ceil((compEndsAt - Date.now()) / 1000))
+              : compSecondsLeft)
+          : null;
+      snapshot.vsCpu = {
+        opponentState: cpuOpponentState,
+        difficulty: cpuDifficulty,
+        compFormat,
+        compAttacks: activeCompAttacksRef.current,
+        secondsLeft: remainingSec,
+        cpuRngState: extractRngState(cpuRngRef.current),
+      };
+    }
+
+    saveActiveSession(snapshot);
+  };
+
+  // Persist immediately after every meaningful state change so Android LMK kills never lose progress.
+  useEffect(() => {
+    persistSessionRef.current();
+  }, [
+    activeMode,
+    gameState,
+    bestMove,
+    activeStage,
+    adventureMetrics,
+    adventureStatus,
+    activePuzzle,
+    puzzleStatus,
+    localTurn,
+    cpuOpponentState,
+    cpuDifficulty,
+    compFormat,
+    compEndsAt,
+    compSecondsLeft,
+  ]);
+
+  // Flush snapshot on background/minimize and freeze offline Blitz timer while backgrounded.
+  useEffect(() => {
+    const handleBackgroundPause = () => {
+      if (activeModeRef.current === 'vs-cpu' && compFormat === 'blitz' && compEndsAt !== null) {
+        const remaining = Math.max(1, Math.ceil((compEndsAt - Date.now()) / 1000));
+        blitzPausedRemainingRef.current = remaining;
+        setCompEndsAt(null);
+        setCompSecondsLeft(remaining);
+      }
+      persistSessionRef.current();
+    };
+
+    const handleForegroundResume = () => {
+      if (
+        activeModeRef.current === 'vs-cpu' &&
+        blitzPausedRemainingRef.current !== null &&
+        !gameStateRef.current.gameOver
+      ) {
+        const remaining = blitzPausedRemainingRef.current;
+        blitzPausedRemainingRef.current = null;
+        setCompEndsAt(Date.now() + remaining * 1000);
+        setCompSecondsLeft(remaining);
+      }
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        handleBackgroundPause();
+      } else {
+        handleForegroundResume();
+      }
+    };
+
+    const onPageHide = () => {
+      handleBackgroundPause();
+    };
+
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('beforeunload', onPageHide);
+    const removeNativePause = registerAppPauseHandler(handleBackgroundPause);
+    const removeNativeResume = registerAppResumeHandler(handleForegroundResume);
+
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('beforeunload', onPageHide);
+      removeNativePause();
+      removeNativeResume();
+    };
+  }, [compFormat, compEndsAt]);
 
   const updateBestIfNeeded = useCallback(
     (score: number, supernovas = 0, moves = 0, isHard = false) => {
@@ -2083,8 +2300,13 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
 
   // Competitive Blitz 3-min countdown timer (online & vs CPU)
   useEffect(() => {
+    if (activeMode !== 'vs-cpu') {
+      blitzPausedRemainingRef.current = null;
+    }
     if ((activeMode !== 'comp-online' && activeMode !== 'vs-cpu') || !compEndsAt) {
-      setCompSecondsLeft(null);
+      if (blitzPausedRemainingRef.current === null) {
+        setCompSecondsLeft(null);
+      }
       return;
     }
     const tick = () => {

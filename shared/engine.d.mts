@@ -195,7 +195,13 @@ export function findAlignedLineCells(
   value: number,
   lockedCells?: LockedCell[],
 ): { row: number; col: number }[];
-export function createSeededRng(seed: number): () => number;
+export interface SeededRng {
+  (): number;
+  getState: () => number;
+}
+
+export function createSeededRng(seed: number): SeededRng;
+export function createSeededRngFromState(state: number): SeededRng;
 export function injectDebrisTile(
   state: GameState,
   rng?: () => number,

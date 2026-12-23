@@ -959,16 +959,27 @@ export function swapHoldPiece(state, rng = Math.random) {
 }
 
 /**
- * Deterministic 32-bit Mulberry32 PRNG for shared Competitive seeds and Daily Challenges.
+ * Restore a Mulberry32 PRNG directly from a previously captured 32-bit internal state.
+ * Preserves exact deterministic sequences across session persistence / app restarts.
  */
-export function createSeededRng(seed) {
-  let a = (Number(seed) >>> 0) || 1;
-  return function nextRandom() {
+export function createSeededRngFromState(state) {
+  let a = Number(state) >>> 0;
+  const nextRandom = () => {
     a = (a + 0x6d2b79f5) >>> 0;
     let t = Math.imul(a ^ (a >>> 15), 1 | a);
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
+  nextRandom.getState = () => a;
+  return nextRandom;
+}
+
+/**
+ * Deterministic 32-bit Mulberry32 PRNG for shared Competitive seeds and Daily Challenges.
+ */
+export function createSeededRng(seed) {
+  const initialState = (Number(seed) >>> 0) || 1;
+  return createSeededRngFromState(initialState);
 }
 
 /**
