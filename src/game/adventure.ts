@@ -401,14 +401,14 @@ export const ADVENTURE_STAGES: AdventureStage[] = [
     zone: 'Rota das Supergigantes',
     sectorId: 'horizon',
     subtitle: 'Coração do Escorpião: o desafio final das supergigantes.',
-    objectiveSummary: '2 Supernovas e 2.000 pontos',
+    objectiveSummary: '2 Supernovas e 1.500 pontos',
     maxMoves: null,
     seed: 151515,
     objective: {
       type: 'all',
       objectives: [
         { type: 'supernovas', target: 2 },
-        { type: 'score', target: 2000 },
+        { type: 'score', target: 1500 },
       ],
     },
     modifiers: {
