@@ -148,6 +148,29 @@ function handleSoloLeaderboardApi(req, res, boardId, urlObj) {
   sendJson(res, 405, { error: 'Method not allowed.' }, true);
 }
 
+function handleAdventureOverallApi(req, res, urlObj) {
+  if (req.method === 'OPTIONS') {
+    sendCorsNoContent(res);
+    return;
+  }
+  if (req.method === 'GET') {
+    const view = leaderboardStore.getAdventureOverallView({
+      clientId: urlObj.searchParams.get('clientId') || '',
+      name: urlObj.searchParams.get('name') || '',
+    });
+    sendJson(res, 200, { board: 'adventure-overall', ...view }, true);
+    return;
+  }
+  if (req.method === 'POST') {
+    readJsonBody(req, res, (parsed) => {
+      const view = leaderboardStore.submitAdventureOverallView(parsed);
+      sendJson(res, 200, { board: 'adventure-overall', ...view }, true);
+    });
+    return;
+  }
+  sendJson(res, 405, { error: 'Method not allowed.' }, true);
+}
+
 function handleAdventureLeaderboardApi(req, res, stageId, urlObj) {
   if (req.method === 'OPTIONS') {
     sendCorsNoContent(res);
@@ -296,6 +319,11 @@ function handleStatic(req, res) {
   const soloBoardMatch = urlObj.pathname.match(/^\/api\/leaderboard\/(solo|solo-hard)$/);
   if (soloBoardMatch) {
     handleSoloLeaderboardApi(req, res, soloBoardMatch[1], urlObj);
+    return;
+  }
+
+  if (urlObj.pathname === '/api/leaderboard/adventure/overall') {
+    handleAdventureOverallApi(req, res, urlObj);
     return;
   }
 

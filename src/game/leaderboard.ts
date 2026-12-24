@@ -5,6 +5,7 @@ import type { AdventureProgressMap } from './storage';
 
 export type LeaderboardTab = 'solo' | 'adventure' | 'daily';
 export type SoloBoardId = 'solo' | 'solo-hard';
+export const ADVENTURE_OVERALL_ID = 'overall';
 
 export interface ScoreLeaderboardEntry {
   name: string;
@@ -20,6 +21,20 @@ export interface AdventureStageLeaderboardEntry {
   stars: number;
   moves: number;
   updatedAt: number;
+}
+
+export interface AdventureOverallEntry {
+  name: string;
+  score: number;
+  stars: number;
+  stagesCompleted: number;
+  updatedAt: number;
+}
+
+export interface AdventureTotals {
+  totalStars: number;
+  stagesCompleted: number;
+  totalScore: number;
 }
 
 export interface LeaderboardView<T> {
@@ -59,6 +74,10 @@ function getAdventureStageApiUrl(
   lookup?: { clientId?: string; name?: string },
 ): string {
   return `${getApiOrigin()}/api/leaderboard/adventure/${encodeURIComponent(stageId)}${buildQuery(lookup)}`;
+}
+
+function getAdventureOverallApiUrl(lookup?: { clientId?: string; name?: string }): string {
+  return `${getApiOrigin()}/api/leaderboard/adventure/overall${buildQuery(lookup)}`;
 }
 
 function getRenameApiUrl(): string {
@@ -147,6 +166,56 @@ export async function submitAdventureStageLeaderboard(
   } catch {
     return null;
   }
+}
+
+export async function fetchAdventureOverallLeaderboard(
+  lookup?: { clientId?: string; name?: string },
+): Promise<LeaderboardView<AdventureOverallEntry>> {
+  try {
+    const res = await fetch(getAdventureOverallApiUrl(lookup), { cache: 'no-store' });
+    if (!res.ok) return { entries: [], totalPlayers: 0, selfRank: null, selfEntry: null };
+    return parseView<AdventureOverallEntry>(await res.json());
+  } catch {
+    return { entries: [], totalPlayers: 0, selfRank: null, selfEntry: null };
+  }
+}
+
+export async function submitAdventureOverallLeaderboard(payload: {
+  name: string;
+  score: number;
+  stars: number;
+  stagesCompleted: number;
+  clientId?: string;
+  previousName?: string;
+}): Promise<LeaderboardView<AdventureOverallEntry> | null> {
+  try {
+    const res = await fetch(getAdventureOverallApiUrl(), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) return null;
+    return parseView<AdventureOverallEntry>(await res.json());
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Aggregate total stars, completed stages, and summed best scores across the Adventure campaign.
+ */
+export function computeAdventureTotals(progress: AdventureProgressMap): AdventureTotals {
+  let totalStars = 0;
+  let stagesCompleted = 0;
+  let totalScore = 0;
+  for (const stage of ADVENTURE_STAGES) {
+    const p = progress[stage.id];
+    if (!p?.completed) continue;
+    stagesCompleted += 1;
+    totalStars += Math.max(0, Math.min(3, Math.floor(Number(p.stars) || 0)));
+    totalScore += Math.max(0, Math.floor(Number(p.bestScore) || 0));
+  }
+  return { totalStars, stagesCompleted, totalScore };
 }
 
 export async function renameAcrossLeaderboards(payload: {

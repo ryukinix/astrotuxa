@@ -134,7 +134,9 @@ import { TileView } from './components/TileView';
 import { MultiplayerModal, type CpuModeType } from './components/MultiplayerModal';
 import { RulesModal } from './components/RulesModal';
 import {
+  computeAdventureTotals,
   resolveHeaderRecord,
+  submitAdventureOverallLeaderboard,
   submitAdventureStageLeaderboard,
   submitSoloLeaderboard,
   type LeaderboardTab,
@@ -2047,7 +2049,8 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
             score: finalState.score,
           });
           setAdventureStarsEarned(stars);
-          setAdventureProgress(saveAdventureStageResult(activeStage.id, stars, finalState.score));
+          const nextProgress = saveAdventureStageResult(activeStage.id, stars, finalState.score);
+          setAdventureProgress(nextProgress);
           if (finalState.score > 0) {
             const syncName = playerNameRef.current.trim() || pickRandomAstronomyName();
             if (!loadPlayerName()) {
@@ -2060,6 +2063,16 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
               moves: finalState.moves,
               clientId: telemetryClientIdRef.current,
             });
+            const totals = computeAdventureTotals(nextProgress);
+            if (totals.totalScore > 0 || totals.totalStars > 0) {
+              void submitAdventureOverallLeaderboard({
+                name: syncName,
+                score: totals.totalScore,
+                stars: totals.totalStars,
+                stagesCompleted: totals.stagesCompleted,
+                clientId: telemetryClientIdRef.current,
+              });
+            }
           }
           setAdventureStatus('finishing');
           if (adventureEndTimerRef.current !== null) {
@@ -4261,7 +4274,7 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
         open={leaderboardModalOpen}
         initialTab={leaderboardLaunch.tab}
         initialSoloHard={leaderboardLaunch.soloHard}
-        initialStageId={leaderboardLaunch.stageId}
+        activeStageId={activeStage?.id ?? null}
         dailyInfo={dailyInfo}
         clientId={telemetryClientIdRef.current}
         defaultName={playerName}

@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { resolveDefaultAdventureStageId, resolveHeaderRecord } from './leaderboard';
+import {
+  computeAdventureTotals,
+  resolveDefaultAdventureStageId,
+  resolveHeaderRecord,
+} from './leaderboard';
 
 describe('resolveHeaderRecord', () => {
   const progress = {
@@ -96,5 +100,18 @@ describe('resolveHeaderRecord', () => {
 
   it('falls back to earth when no adventure stage is completed', () => {
     expect(resolveDefaultAdventureStageId(null, {})).toBe('earth');
+  });
+
+  it('aggregates adventure campaign totals across completed stages', () => {
+    expect(computeAdventureTotals({})).toEqual({
+      totalStars: 0,
+      stagesCompleted: 0,
+      totalScore: 0,
+    });
+    expect(computeAdventureTotals(progress)).toEqual({
+      totalStars: 5,
+      stagesCompleted: 2,
+      totalScore: 2300,
+    });
   });
 });

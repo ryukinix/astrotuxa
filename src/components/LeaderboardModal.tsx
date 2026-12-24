@@ -8,11 +8,16 @@ import {
   type DailyChallengeInfo,
 } from '../game/daily';
 import {
+  ADVENTURE_OVERALL_ID,
+  computeAdventureTotals,
+  fetchAdventureOverallLeaderboard,
   fetchAdventureStageLeaderboard,
   fetchSoloLeaderboard,
   renameAcrossLeaderboards,
+  submitAdventureOverallLeaderboard,
   submitAdventureStageLeaderboard,
   submitSoloLeaderboard,
+  type AdventureOverallEntry,
   type AdventureStageLeaderboardEntry,
   type LeaderboardTab,
   type ScoreLeaderboardEntry,
@@ -24,7 +29,7 @@ interface LeaderboardModalProps {
   open: boolean;
   initialTab: LeaderboardTab;
   initialSoloHard: boolean;
-  initialStageId: string;
+  activeStageId: string | null;
   dailyInfo: DailyChallengeInfo;
   clientId: string;
   defaultName: string;
@@ -39,7 +44,8 @@ interface LeaderboardModalProps {
 
 type ActiveRow =
   | { kind: 'score'; entry: ScoreLeaderboardEntry }
-  | { kind: 'adventure'; entry: AdventureStageLeaderboardEntry };
+  | { kind: 'adventure-stage'; entry: AdventureStageLeaderboardEntry }
+  | { kind: 'adventure-overall'; entry: AdventureOverallEntry };
 
 interface BoardState {
   rows: ActiveRow[];
@@ -59,7 +65,7 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
   open,
   initialTab,
   initialSoloHard,
-  initialStageId,
+  activeStageId,
   dailyInfo,
   clientId,
   defaultName,
@@ -73,7 +79,7 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
 }) => {
   const [activeTab, setActiveTab] = useState<LeaderboardTab>(initialTab);
   const [soloBoard, setSoloBoard] = useState<SoloBoardId>(initialSoloHard ? 'solo-hard' : 'solo');
-  const [selectedStageId, setSelectedStageId] = useState<string>(initialStageId);
+  const [selectedStageId, setSelectedStageId] = useState<string>(ADVENTURE_OVERALL_ID);
 
   const [boardState, setBoardState] = useState<BoardState>(EMPTY_BOARD);
   const [loading, setLoading] = useState(false);
@@ -108,11 +114,12 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
   }, [defaultName]);
 
   // Synchronize initial tab/sub-selection on modal open transition.
+  // Adventure opens on Overall campaign ranking (sum of stars & points), with per-stage selector right below.
   useEffect(() => {
     if (open && !prevOpenRef.current) {
       setActiveTab(initialTab);
       setSoloBoard(initialSoloHard ? 'solo-hard' : 'solo');
-      setSelectedStageId(initialStageId);
+      setSelectedStageId(ADVENTURE_OVERALL_ID);
       setEditingName(false);
       setStatusMessage(null);
     } else if (!open && prevOpenRef.current) {
@@ -120,7 +127,7 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
       setStatusMessage(null);
     }
     prevOpenRef.current = open;
-  }, [open, initialTab, initialSoloHard, initialStageId]);
+  }, [open, initialTab, initialSoloHard]);
 
   // Load and auto-sync the currently displayed leaderboard tab.
   useEffect(() => {
@@ -194,7 +201,37 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
         return;
       }
 
-      // Adventure per-stage leaderboard
+      // Adventure: Overall campaign ranking (sum of stars & points) OR per-stage ranking
+      if (selectedStageId === ADVENTURE_OVERALL_ID) {
+        const totals = computeAdventureTotals(snap.adventureProgress);
+        let view =
+          totals.totalScore > 0 || totals.totalStars > 0
+            ? await submitAdventureOverallLeaderboard({
+                name: cleanName,
+                score: totals.totalScore,
+                stars: totals.totalStars,
+                stagesCompleted: totals.stagesCompleted,
+                clientId: snap.clientId,
+              })
+            : null;
+        if (view && (totals.totalScore > 0 || totals.totalStars > 0)) {
+          snap.onSynced?.('adventure:overall', cleanName, totals.totalScore);
+        }
+        if (!view) {
+          view = await fetchAdventureOverallLeaderboard(lookup);
+        }
+        if (!cancelled) {
+          setBoardState({
+            rows: view.entries.map((entry) => ({ kind: 'adventure-overall', entry })),
+            totalPlayers: view.totalPlayers,
+            selfRank: view.selfRank,
+            selfRow: view.selfEntry ? { kind: 'adventure-overall', entry: view.selfEntry } : null,
+          });
+          setLoading(false);
+        }
+        return;
+      }
+
       const stageProgress = snap.adventureProgress[selectedStageId];
       let view =
         stageProgress?.completed && stageProgress.bestScore > 0
@@ -214,10 +251,10 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
       }
       if (!cancelled) {
         setBoardState({
-          rows: view.entries.map((entry) => ({ kind: 'adventure', entry })),
+          rows: view.entries.map((entry) => ({ kind: 'adventure-stage', entry })),
           totalPlayers: view.totalPlayers,
           selfRank: view.selfRank,
-          selfRow: view.selfEntry ? { kind: 'adventure', entry: view.selfEntry } : null,
+          selfRow: view.selfEntry ? { kind: 'adventure-stage', entry: view.selfEntry } : null,
         });
         setLoading(false);
       }
@@ -232,11 +269,15 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
   if (!open) return null;
 
   const { rows, totalPlayers, selfRank, selfRow } = boardState;
+  const adventureTotals = computeAdventureTotals(adventureProgress);
 
   const hasSavedRecordOnActiveBoard = (() => {
     if (activeTab === 'daily') return dailyBest.score > 0;
     if (activeTab === 'solo') {
       return (soloBoard === 'solo-hard' ? hardBest.score : soloBest.score) > 0;
+    }
+    if (selectedStageId === ADVENTURE_OVERALL_ID) {
+      return adventureTotals.totalScore > 0 || adventureTotals.totalStars > 0;
     }
     const stageProg = adventureProgress[selectedStageId];
     return Boolean(stageProg?.completed && stageProg.bestScore > 0);
@@ -310,6 +351,30 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
         }
         refreshed = true;
       }
+    } else if (selectedStageId === ADVENTURE_OVERALL_ID) {
+      const view =
+        adventureTotals.totalScore > 0 || adventureTotals.totalStars > 0
+          ? await submitAdventureOverallLeaderboard({
+              name: cleanName,
+              previousName: prevName,
+              score: adventureTotals.totalScore,
+              stars: adventureTotals.totalStars,
+              stagesCompleted: adventureTotals.stagesCompleted,
+              clientId,
+            })
+          : await fetchAdventureOverallLeaderboard(lookup);
+      if (view) {
+        setBoardState({
+          rows: view.entries.map((entry) => ({ kind: 'adventure-overall', entry })),
+          totalPlayers: view.totalPlayers,
+          selfRank: view.selfRank,
+          selfRow: view.selfEntry ? { kind: 'adventure-overall', entry: view.selfEntry } : null,
+        });
+        if (adventureTotals.totalScore > 0 || adventureTotals.totalStars > 0) {
+          onSynced?.('adventure:overall', cleanName, adventureTotals.totalScore);
+        }
+        refreshed = true;
+      }
     } else {
       const stageProg = adventureProgress[selectedStageId];
       const view =
@@ -325,10 +390,10 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
           : await fetchAdventureStageLeaderboard(selectedStageId, lookup);
       if (view) {
         setBoardState({
-          rows: view.entries.map((entry) => ({ kind: 'adventure', entry })),
+          rows: view.entries.map((entry) => ({ kind: 'adventure-stage', entry })),
           totalPlayers: view.totalPlayers,
           selfRank: view.selfRank,
-          selfRow: view.selfEntry ? { kind: 'adventure', entry: view.selfEntry } : null,
+          selfRow: view.selfEntry ? { kind: 'adventure-stage', entry: view.selfEntry } : null,
         });
         if (stageProg?.completed && stageProg.bestScore > 0) {
           onSynced?.(`adventure:${selectedStageId}`, cleanName, stageProg.bestScore);
@@ -352,7 +417,9 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
         ? soloBoard === 'solo-hard'
           ? 'Nenhuma pontuação no Solo Hard ainda. Ative 🔥 Hard e estreie no ranking!'
           : 'Nenhuma pontuação no Solo ainda. Jogue para estrear no ranking!'
-        : `Nenhuma vitória registrada em ${activeStageObj.icon} ${activeStageObj.name} ainda. Conclua a fase para estrear no ranking!`;
+        : selectedStageId === ADVENTURE_OVERALL_ID
+          ? 'Nenhuma campanha registrada ainda. Conclua fases na Aventura para estrear no ranking geral!'
+          : `Nenhuma vitória registrada em ${activeStageObj.icon} ${activeStageObj.name} ainda. Conclua a fase para estrear no ranking!`;
 
   const showPinnedSelfRow = selfRank !== null && selfRank > rows.length && selfRow !== null;
 
@@ -360,7 +427,14 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
     <li key={key} className={`daily-rank-row ${isSelf ? 'is-self' : ''}`}>
       <span className="daily-rank-pos">#{rankNum}</span>
       <span className="daily-rank-name">{row.entry.name}</span>
-      {row.kind === 'adventure' ? (
+      {row.kind === 'adventure-overall' ? (
+        <span
+          className="daily-rank-meta adventure-rank-stars"
+          aria-label={`${row.entry.stars} estrelas`}
+        >
+          ★{row.entry.stars}
+        </span>
+      ) : row.kind === 'adventure-stage' ? (
         <span
           className="daily-rank-meta adventure-rank-stars"
           aria-label={`${row.entry.stars} estrelas`}
@@ -437,7 +511,7 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
           {activeTab === 'adventure' && (
             <div className="adventure-stage-picker">
               <label htmlFor="adventure-rank-stage" className="adventure-stage-picker-label">
-                Fase:
+                Ver:
               </label>
               <select
                 id="adventure-rank-stage"
@@ -445,12 +519,18 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
                 value={selectedStageId}
                 onChange={(e) => setSelectedStageId(e.target.value)}
               >
+                <option value={ADVENTURE_OVERALL_ID}>
+                  🌌 Geral da Campanha
+                  {adventureTotals.totalStars > 0 ? ` • ★${adventureTotals.totalStars}/45` : ''}
+                </option>
                 {ADVENTURE_STAGES.map((stage, idx) => {
                   const prog = adventureProgress[stage.id];
+                  const isCurrent = activeStageId === stage.id ? ' (atual)' : '';
                   const starTag = prog?.completed ? ` • ${'★'.repeat(prog.stars)}` : '';
                   return (
                     <option key={stage.id} value={stage.id}>
                       {idx + 1}. {stage.icon} {stage.name}
+                      {isCurrent}
                       {starTag}
                     </option>
                   );

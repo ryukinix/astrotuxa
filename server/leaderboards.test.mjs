@@ -181,4 +181,42 @@ describe('createLeaderboardStore', () => {
     expect(view.selfEntry).toMatchObject({ name: 'Pilot108', score: 1200 });
     expect('clientId' in view.selfEntry).toBe(false);
   });
+
+  it('ranks adventure overall by total stars then total score and propagates rename', () => {
+    const { store } = createTempStore();
+
+    store.submitAdventureOverallView({
+      clientId: 'adv_1',
+      name: 'Lyra',
+      stars: 24,
+      stagesCompleted: 9,
+      score: 18500,
+    });
+    store.submitAdventureOverallView({
+      clientId: 'adv_2',
+      name: 'Vega',
+      stars: 24,
+      stagesCompleted: 10,
+      score: 21400,
+    });
+    store.submitAdventureOverallView({
+      clientId: 'adv_3',
+      name: 'Altair',
+      stars: 60, // clamped to 45
+      stagesCompleted: 20, // clamped to 15
+      score: 15000,
+    });
+
+    const view = store.getAdventureOverallView({ clientId: 'adv_1' });
+    expect(view.entries.map((e) => [e.name, e.stars, e.stagesCompleted, e.score])).toEqual([
+      ['Altair', 45, 15, 15000],
+      ['Vega', 24, 10, 21400],
+      ['Lyra', 24, 9, 18500],
+    ]);
+    expect(view.selfRank).toBe(3);
+    expect(view.totalPlayers).toBe(3);
+
+    store.renamePlayer({ clientId: 'adv_1', previousName: 'Lyra', name: 'Deneb' });
+    expect(store.getAdventureOverallView({ clientId: 'adv_1' }).entries[2].name).toBe('Deneb');
+  });
 });
