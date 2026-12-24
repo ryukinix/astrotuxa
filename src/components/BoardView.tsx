@@ -155,6 +155,7 @@ export const BoardView: React.FC<BoardViewProps> = React.memo(({
     if (!placementPreview || !placementPreview.valid) return null;
     if (placementPreview.willHypernova) return { text: '☄️ ×10', kind: 'hyper' };
     if (placementPreview.willExplode) return { text: '💥 3×3', kind: 'super' };
+    if (placementPreview.willDualCore) return { text: '✦ 2× NÚCLEO', kind: 'const' };
     if (placementPreview.willTriggerAnomaly) return { text: '✨ ×2', kind: 'anomaly' };
     if (placementPreview.bestConstellationMult >= 2) return { text: '✦ ×2', kind: 'const' };
     if (placementPreview.bestConstellationMult >= 1.5) return { text: '✦ ×1.5', kind: 'const' };

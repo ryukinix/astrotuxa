@@ -5,6 +5,7 @@ export const SUPERNOVA_MULTIPLIER: number;
 export const HYPERNOVA_MULTIPLIER: number;
 export const ANOMALY_TTL: number;
 export const MIN_ALIGN_COUNT: number;
+export const DUAL_CORE_MIN_COUNT: number;
 
 export function getConstellationMultiplier(count: number): number;
 export function getStreakMultiplier(streak: number): number;
@@ -15,6 +16,8 @@ export interface ConstellationEvent {
   multiplier: number;
   value: number;
   bonusPoints: number;
+  isDualCore?: boolean;
+  secondaryPivot?: { row: number; col: number };
 }
 
 export interface Tile {
@@ -135,6 +138,7 @@ export interface PlaceResult {
   explosions: SupernovaEvent[];
   constellations: ConstellationEvent[];
   starsCreated: number;
+  dualCoreCount: number;
   chainCount: number;
   hardModeDoubleBonus: boolean;
   mergeStreak: number;
@@ -262,6 +266,7 @@ export interface PlacementPreview {
   willFormStar: boolean;
   willExplode: boolean;
   willHypernova: boolean;
+  willDualCore: boolean;
   bestConstellationMult: number;
   willTriggerAnomaly: boolean;
   explosionCells: { row: number; col: number }[];

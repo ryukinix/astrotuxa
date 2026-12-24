@@ -48,7 +48,9 @@ export const RulesModal: React.FC<RulesModalProps> = ({
             iguais na horizontal/vertical (reta, <strong>L</strong>, <strong>T</strong>,{' '}
             <strong>Cruz</strong>, <strong>Quadrado 2×2</strong> ou <strong>S/Z</strong>) para
             evoluir no pivô (<code>1→…→6→★</code>). Grupos de <strong>4 peças = ×1,5</strong> e{' '}
-            <strong>5+ peças = ×2</strong>!
+            <strong>5+ peças = ×2</strong>. Com <strong>6+ peças</strong>, forma um{' '}
+            <strong>Duplo Núcleo</strong>: nascem <strong>2 peças evoluídas</strong> lado a lado (e{' '}
+            <code>6× [6]</code> gera <code>★+★</code> → Supernova)!
           </li>
           <li>
             <strong>Supernova 3×3 &amp; Hipernova:</strong> encostar duas <strong>Estrelas (★)</strong>{' '}

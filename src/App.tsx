@@ -1019,8 +1019,11 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
         if (anomalyTriggered) playAnomalySound(mutedRef.current);
         triggerHaptic('constellation');
       } else if (constellations.length > 0) {
+        const hasDualCore = constellations.some((c) => c.isDualCore);
         const bestMult = Math.max(...constellations.map((c) => c.multiplier));
-        banner = `✦ Constelação ×${bestMult}! +${pointsGained} pts${tags}`;
+        banner = hasDualCore
+          ? `✦ Duplo Núcleo! +${pointsGained} pts${tags}`
+          : `✦ Constelação ×${bestMult}! +${pointsGained} pts${tags}`;
         tone = 'const';
         playConstellationSound(mutedRef.current);
         if (anomalyTriggered) playAnomalySound(mutedRef.current);

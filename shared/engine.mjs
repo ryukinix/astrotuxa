@@ -21,6 +21,7 @@ export const SUPERNOVA_MULTIPLIER = 7;
 export const HYPERNOVA_MULTIPLIER = 10;
 export const ANOMALY_TTL = 5;
 export const MIN_ALIGN_COUNT = 3;
+export const DUAL_CORE_MIN_COUNT = 6;
 
 /**
  * Return the Constellation score multiplier for an aligned group of `count` tiles.
@@ -493,15 +494,58 @@ function findAdjacentStars(board, row, col, lockedCells = []) {
 }
 
 /**
- * Resolve synchronous merge waves (3+ line/L/T/+ alignments, Constellations, chains)
+ * Pick the deterministic secondary nucleus cell for a Dual Core (6+ tiles) merge.
+ * Priority:
+ * 1. Another active pivot (e.g. second half of a placed double piece) orthogonally adjacent to `pivot`.
+ * 2. Orthogonal neighbor inside `aligned` with highest degree in `aligned`, then closest to board center,
+ *    then reading order (row, col).
+ */
+function pickSecondaryNucleus(pivot, aligned, activePivots) {
+  const alignedSet = new Set(aligned.map((c) => `${c.row},${c.col}`));
+  const adj = aligned.filter(
+    (c) => Math.abs(c.row - pivot.row) + Math.abs(c.col - pivot.col) === 1,
+  );
+  if (adj.length === 0) return null;
+
+  for (const ap of activePivots) {
+    if (ap.row === pivot.row && ap.col === pivot.col) continue;
+    const match = adj.find((c) => c.row === ap.row && c.col === ap.col);
+    if (match) return match;
+  }
+
+  const center = (GRID_SIZE - 1) / 2;
+  const degree = (cell) => {
+    let deg = 0;
+    if (alignedSet.has(`${cell.row - 1},${cell.col}`)) deg += 1;
+    if (alignedSet.has(`${cell.row + 1},${cell.col}`)) deg += 1;
+    if (alignedSet.has(`${cell.row},${cell.col - 1}`)) deg += 1;
+    if (alignedSet.has(`${cell.row},${cell.col + 1}`)) deg += 1;
+    return deg;
+  };
+  const centerDistSq = (cell) => (cell.row - center) ** 2 + (cell.col - center) ** 2;
+
+  adj.sort(
+    (a, b) =>
+      degree(b) - degree(a) ||
+      centerDistSq(a) - centerDistSq(b) ||
+      a.row - b.row ||
+      a.col - b.col,
+  );
+  return adj[0];
+}
+
+/**
+ * Resolve synchronous merge waves (3+ line/L/T/+ alignments, Constellations, Dual Core 6+, chains)
  * and Star + Star Supernova / Hypernova blasts across `pivots` on `nextBoard` (mutating `nextBoard`).
  */
 function resolveBoardWaves(nextBoard, pivots, { blockedCells, activeLockedCells, nextTileId }) {
   let mergePoints = 0;
   let explosionPoints = 0;
   let starsCreated = 0;
+  let dualCoreCount = 0;
   let wave = 0;
   let tileIdCursor = nextTileId;
+  const activePivots = pivots.map((p) => ({ ...p }));
   const mergedPivotMap = new Map();
   const mergingTiles = [];
   const explosions = [];
@@ -512,7 +556,7 @@ function resolveBoardWaves(nextBoard, pivots, { blockedCells, activeLockedCells,
     const waveMerges = [];
     const claimedKeys = new Set();
 
-    for (const pivot of pivots) {
+    for (const pivot of activePivots) {
       const pr = pivot.row;
       const pc = pivot.col;
       const pivotKey = `${pr},${pc}`;
@@ -544,8 +588,17 @@ function resolveBoardWaves(nextBoard, pivots, { blockedCells, activeLockedCells,
         const pr = m.pivot.row;
         const pc = m.pivot.col;
         const newValue = m.value === MAX_NUMBER_TILE ? STAR_VALUE : m.value + 1;
+        const secondary =
+          m.aligned.length >= DUAL_CORE_MIN_COUNT
+            ? pickSecondaryNucleus(m.pivot, m.aligned, activePivots)
+            : null;
+        const isDualCore = Boolean(secondary);
+
+        if (isDualCore) {
+          dualCoreCount += 1;
+        }
         if (newValue === STAR_VALUE) {
-          starsCreated += 1;
+          starsCreated += isDualCore ? 2 : 1;
         }
 
         const basePts = m.aligned.length * m.value;
@@ -560,24 +613,40 @@ function resolveBoardWaves(nextBoard, pivots, { blockedCells, activeLockedCells,
             multiplier: mult,
             value: m.value,
             bonusPoints: awardedPts - basePts,
+            ...(isDualCore && secondary
+              ? { isDualCore: true, secondaryPivot: { row: secondary.row, col: secondary.col } }
+              : {}),
           });
         }
 
         for (const pos of m.aligned) {
           const tile = nextBoard[pos.row][pos.col];
           if (!tile) continue;
+          let targetRow = pr;
+          let targetCol = pc;
+          if (secondary) {
+            const dPrimary = Math.abs(pos.row - pr) + Math.abs(pos.col - pc);
+            const dSecondary = Math.abs(pos.row - secondary.row) + Math.abs(pos.col - secondary.col);
+            if (dSecondary < dPrimary) {
+              targetRow = secondary.row;
+              targetCol = secondary.col;
+            }
+          }
           mergingTiles.push({
             id: tile.id,
             value: tile.value,
             fromRow: pos.row,
             fromCol: pos.col,
-            toRow: pr,
-            toCol: pc,
+            toRow: targetRow,
+            toCol: targetCol,
             resultValue: newValue,
             isSupernova: false,
             step: wave,
           });
-          if (pos.row !== pr || pos.col !== pc) {
+          const isPrimaryCell = pos.row === pr && pos.col === pc;
+          const isSecondaryCell =
+            Boolean(secondary) && pos.row === secondary.row && pos.col === secondary.col;
+          if (!isPrimaryCell && !isSecondaryCell) {
             nextBoard[pos.row][pos.col] = null;
           }
         }
@@ -589,6 +658,21 @@ function resolveBoardWaves(nextBoard, pivots, { blockedCells, activeLockedCells,
           value: newValue,
           sourceValue: m.pivot.value,
         });
+
+        if (secondary) {
+          const sr = secondary.row;
+          const sc = secondary.col;
+          nextBoard[sr][sc] = { id: tileIdCursor++, value: newValue };
+          mergedPivotMap.set(`${sr},${sc}`, {
+            row: sr,
+            col: sc,
+            value: newValue,
+            sourceValue: m.value,
+          });
+          if (!activePivots.some((p) => p.row === sr && p.col === sc)) {
+            activePivots.push({ row: sr, col: sc, value: newValue });
+          }
+        }
       }
 
       wave += 1;
@@ -597,7 +681,7 @@ function resolveBoardWaves(nextBoard, pivots, { blockedCells, activeLockedCells,
 
     // 2. If no normal merges remain in this wave, check for Star + Star Supernova / Hypernova blasts.
     let detonated = false;
-    for (const pivot of pivots) {
+    for (const pivot of activePivots) {
       const pr = pivot.row;
       const pc = pivot.col;
       const pivotTile = nextBoard[pr][pc];
@@ -708,6 +792,7 @@ function resolveBoardWaves(nextBoard, pivots, { blockedCells, activeLockedCells,
     mergePoints,
     explosionPoints,
     starsCreated,
+    dualCoreCount,
     totalChains: wave,
     mergedPivotMap,
     survivingMergedCells,
@@ -757,6 +842,7 @@ export function placeTile(state, row, col, rng = Math.random, orientationOverrid
       explosions: [],
       constellations: [],
       starsCreated: 0,
+      dualCoreCount: 0,
       chainCount: 0,
       hardModeDoubleBonus: false,
       mergeStreak: state.mergeStreak ?? 0,
@@ -787,6 +873,7 @@ export function placeTile(state, row, col, rng = Math.random, orientationOverrid
   let { mergePoints, explosionPoints } = waveRes;
   const {
     starsCreated,
+    dualCoreCount,
     totalChains,
     mergedPivotMap,
     survivingMergedCells,
@@ -910,6 +997,7 @@ export function placeTile(state, row, col, rng = Math.random, orientationOverrid
     explosions,
     constellations,
     starsCreated,
+    dualCoreCount,
     chainCount: totalChains,
     hardModeDoubleBonus,
     mergeStreak: nextMergeStreak,
@@ -1365,6 +1453,7 @@ export function previewPlacement(
       willFormStar: false,
       willExplode: false,
       willHypernova: false,
+      willDualCore: false,
       bestConstellationMult: 1,
       willTriggerAnomaly: false,
       explosionCells: [],
@@ -1394,6 +1483,7 @@ export function previewPlacement(
     willFormStar: res.starsCreated > 0,
     willExplode: res.explosions.length > 0,
     willHypernova: res.hypernovasCount > 0,
+    willDualCore: res.dualCoreCount > 0,
     bestConstellationMult,
     willTriggerAnomaly: res.anomalyTriggered,
     explosionCells: Array.from(expMap.values()),

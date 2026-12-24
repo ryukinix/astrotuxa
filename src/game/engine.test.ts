@@ -696,4 +696,109 @@ describe('AstroTuxa 6x6 single & double cursor placement engine', () => {
     expect(m2.state.holdLockedTurns).toBe(0);
     expect(swapHoldPiece(m2.state).swapped).toBe(true);
   });
+
+  it('Dual Core (6+ tiles with double piece): spawns 2 upgraded tiles on the double piece halves', () => {
+    const grid = Array.from({ length: 6 }, () => Array(6).fill(null));
+    // Two disconnected pairs of [1] bridged by double [1,1] at (1,1)-(1,2)
+    grid[0][0] = 1;
+    grid[0][1] = 1;
+    grid[2][2] = 1;
+    grid[2][3] = 1;
+
+    const state = makeState(grid, dbl(1, 1, 0), single(3));
+    const preview = previewPlacement(state.board, state.currentPiece, 1, 1);
+    expect(preview.valid).toBe(true);
+    expect(preview.willDualCore).toBe(true);
+    expect(preview.pivotCoords).toHaveLength(2);
+
+    const res = placeTile(state, 1, 1, () => 0.5);
+    expect(res.placed).toBe(true);
+    expect(res.dualCoreCount).toBe(1);
+    expect(res.constellations[0].isDualCore).toBe(true);
+    // Both halves of the placed double become [2]; the other 4 cells are cleared
+    expect(res.state.board[1][1]?.value).toBe(2);
+    expect(res.state.board[1][2]?.value).toBe(2);
+    expect(res.state.board[0][0]).toBeNull();
+    expect(res.state.board[0][1]).toBeNull();
+    expect(res.state.board[2][2]).toBeNull();
+    expect(res.state.board[2][3]).toBeNull();
+  });
+
+  it('Dual Core (6+ tiles with single piece): spawns 2 upgraded tiles on pivot + best orthogonal neighbor', () => {
+    const grid = Array.from({ length: 6 }, () => Array(6).fill(null));
+    // 5 existing [1] tiles around (1,1): pair top (0,0)-(0,1), pair right (1,2)-(1,3), single bottom (2,1)
+    grid[0][0] = 1;
+    grid[0][1] = 1;
+    grid[1][2] = 1;
+    grid[1][3] = 1;
+    grid[2][1] = 1;
+
+    const state = makeState(grid, single(1), single(4));
+    const res = placeTile(state, 1, 1, () => 0.5);
+    expect(res.dualCoreCount).toBe(1);
+    // Pivot (1,1) + highest-degree/central orthogonal neighbor (1,2) both become [2]
+    expect(res.state.board[1][1]?.value).toBe(2);
+    expect(res.state.board[1][2]?.value).toBe(2);
+    expect(res.state.board[0][0]).toBeNull();
+    expect(res.state.board[0][1]).toBeNull();
+    expect(res.state.board[1][3]).toBeNull();
+    expect(res.state.board[2][1]).toBeNull();
+  });
+
+  it('Dual Core chains with a single waiting [2] to evolve naturally into [3]', () => {
+    const grid = Array.from({ length: 6 }, () => Array(6).fill(null));
+    grid[0][0] = 1;
+    grid[0][1] = 1;
+    grid[2][2] = 1;
+    grid[2][3] = 1;
+    // Just ONE waiting [2] next to the second nucleus (1,2)
+    grid[1][3] = 2;
+
+    const state = makeState(grid, dbl(1, 1, 0), single(4));
+    const res = placeTile(state, 1, 1, () => 0.5);
+    expect(res.dualCoreCount).toBe(1);
+    expect(res.chainCount).toBeGreaterThanOrEqual(2);
+    // The 2 new [2]s + waiting [2] at (1,3) merged into a [3]!
+    const threes = res.state.board.flat().filter((t) => t?.value === 3);
+    const twos = res.state.board.flat().filter((t) => t?.value === 2);
+    expect(threes).toHaveLength(1);
+    expect(twos).toHaveLength(0);
+  });
+
+  it('Dual Core on 6x [6] creates two adjacent Stars and triggers a natural Supernova', () => {
+    const grid = Array.from({ length: 6 }, () => Array(6).fill(null));
+    grid[0][1] = 6;
+    grid[0][2] = 6;
+    grid[2][1] = 6;
+    grid[2][2] = 6;
+    grid[1][0] = 4; // bystander in 3x3 blast radius
+
+    const state = makeState(grid, dbl(6, 6, 0), single(1));
+    const preview = previewPlacement(state.board, state.currentPiece, 1, 1);
+    expect(preview.willDualCore).toBe(true);
+    expect(preview.willExplode).toBe(true);
+
+    const res = placeTile(state, 1, 1, () => 0.5);
+    expect(res.dualCoreCount).toBe(1);
+    expect(res.starsCreated).toBe(2);
+    expect(res.explosions).toHaveLength(1);
+    expect(res.state.supernovas).toBe(1);
+    // Bystander [4] at (1,0) was blasted by the resulting 3x3 Supernova
+    expect(res.state.board[1][0]).toBeNull();
+  });
+
+  it('5-tile constellation remains a single nucleus (dualCoreCount === 0)', () => {
+    const grid = Array.from({ length: 6 }, () => Array(6).fill(null));
+    grid[0][0] = 1;
+    grid[0][1] = 1;
+    grid[1][2] = 1;
+    grid[2][1] = 1;
+
+    const state = makeState(grid, single(1), single(4));
+    const res = placeTile(state, 1, 1, () => 0.5);
+    expect(res.dualCoreCount).toBe(0);
+    const twos = res.state.board.flat().filter((t) => t?.value === 2);
+    expect(twos).toHaveLength(1);
+    expect(res.state.board[1][1]?.value).toBe(2);
+  });
 });
