@@ -160,4 +160,25 @@ describe('createLeaderboardStore', () => {
     expect(reloaded.getAdventureBoard('jupiter')[0]).toMatchObject({ name: 'Galileu', score: 1950, stars: 3 });
     expect(reloaded.getDailyBoard('2026-12-23')[0]).toMatchObject({ name: 'Galileu', score: 2400 });
   });
+
+  it('stores beyond top 100 and returns Top 100 plus exact selfRank and totalPlayers', () => {
+    const { store } = createTempStore();
+
+    for (let i = 1; i <= 115; i++) {
+      store.submitScoreView('solo', {
+        clientId: `cid_${i}`,
+        name: `Pilot${i}`,
+        score: (120 - i) * 100,
+        supernovas: 1,
+        moves: 20,
+      });
+    }
+
+    const view = store.getScoreBoardView('solo', { clientId: 'cid_108' });
+    expect(view.entries).toHaveLength(100);
+    expect(view.totalPlayers).toBe(115);
+    expect(view.selfRank).toBe(108);
+    expect(view.selfEntry).toMatchObject({ name: 'Pilot108', score: 1200 });
+    expect('clientId' in view.selfEntry).toBe(false);
+  });
 });

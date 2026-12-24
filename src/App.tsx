@@ -3478,7 +3478,7 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
                 className="secondary-btn"
                 onClick={() => openLeaderboardModal('daily')}
               >
-                🏆 Top 10 Diário
+                🏆 Ranking Diário
               </button>
             )}
             {(activeMode === 'coop-online' || activeMode === 'comp-online') && (
@@ -3545,8 +3545,8 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
               type="button"
               className={`score-box score-best score-best-btn ${headerRecord.isHard ? 'is-hard-best' : ''}`}
               onClick={() => openLeaderboardModal()}
-              aria-label="Abrir ranking Top 10"
-              title="Ver ranking Top 10"
+              aria-label="Abrir ranking"
+              title="Ver ranking"
             >
               <span className="score-label">
                 <span className="score-trophy" aria-hidden="true">

@@ -90,7 +90,7 @@ function readJsonBody(req, res, onParsed) {
   });
 }
 
-function handleDailyApi(req, res, dateKey) {
+function handleDailyApi(req, res, dateKey, urlObj) {
   if (req.method === 'OPTIONS') {
     sendCorsNoContent(res);
     return;
@@ -102,14 +102,18 @@ function handleDailyApi(req, res, dateKey) {
   }
 
   if (req.method === 'GET') {
-    sendJson(res, 200, { dateKey, entries: leaderboardStore.getDailyBoard(dateKey) }, true);
+    const view = leaderboardStore.getDailyBoardView(dateKey, {
+      clientId: urlObj.searchParams.get('clientId') || '',
+      name: urlObj.searchParams.get('name') || '',
+    });
+    sendJson(res, 200, { dateKey, ...view }, true);
     return;
   }
 
   if (req.method === 'POST') {
     readJsonBody(req, res, (parsed) => {
-      const entries = leaderboardStore.submitDaily(dateKey, parsed);
-      sendJson(res, 200, { dateKey, entries }, true);
+      const view = leaderboardStore.submitDailyView(dateKey, parsed);
+      sendJson(res, 200, { dateKey, ...view }, true);
     });
     return;
   }
@@ -117,7 +121,7 @@ function handleDailyApi(req, res, dateKey) {
   sendJson(res, 405, { error: 'Method not allowed.' }, true);
 }
 
-function handleSoloLeaderboardApi(req, res, boardId) {
+function handleSoloLeaderboardApi(req, res, boardId, urlObj) {
   if (req.method === 'OPTIONS') {
     sendCorsNoContent(res);
     return;
@@ -127,20 +131,24 @@ function handleSoloLeaderboardApi(req, res, boardId) {
     return;
   }
   if (req.method === 'GET') {
-    sendJson(res, 200, { board: boardId, entries: leaderboardStore.getScoreBoard(boardId) }, true);
+    const view = leaderboardStore.getScoreBoardView(boardId, {
+      clientId: urlObj.searchParams.get('clientId') || '',
+      name: urlObj.searchParams.get('name') || '',
+    });
+    sendJson(res, 200, { board: boardId, ...view }, true);
     return;
   }
   if (req.method === 'POST') {
     readJsonBody(req, res, (parsed) => {
-      const entries = leaderboardStore.submitScore(boardId, parsed);
-      sendJson(res, 200, { board: boardId, entries }, true);
+      const view = leaderboardStore.submitScoreView(boardId, parsed);
+      sendJson(res, 200, { board: boardId, ...view }, true);
     });
     return;
   }
   sendJson(res, 405, { error: 'Method not allowed.' }, true);
 }
 
-function handleAdventureLeaderboardApi(req, res, stageId) {
+function handleAdventureLeaderboardApi(req, res, stageId, urlObj) {
   if (req.method === 'OPTIONS') {
     sendCorsNoContent(res);
     return;
@@ -150,18 +158,17 @@ function handleAdventureLeaderboardApi(req, res, stageId) {
     return;
   }
   if (req.method === 'GET') {
-    sendJson(
-      res,
-      200,
-      { board: 'adventure', stageId, entries: leaderboardStore.getAdventureBoard(stageId) },
-      true,
-    );
+    const view = leaderboardStore.getAdventureBoardView(stageId, {
+      clientId: urlObj.searchParams.get('clientId') || '',
+      name: urlObj.searchParams.get('name') || '',
+    });
+    sendJson(res, 200, { board: 'adventure', stageId, ...view }, true);
     return;
   }
   if (req.method === 'POST') {
     readJsonBody(req, res, (parsed) => {
-      const entries = leaderboardStore.submitAdventure(stageId, parsed);
-      sendJson(res, 200, { board: 'adventure', stageId, entries }, true);
+      const view = leaderboardStore.submitAdventureView(stageId, parsed);
+      sendJson(res, 200, { board: 'adventure', stageId, ...view }, true);
     });
     return;
   }
@@ -277,7 +284,7 @@ function handleStatic(req, res) {
 
   const dailyMatch = urlObj.pathname.match(/^\/api\/daily\/([^/]+)$/);
   if (dailyMatch) {
-    handleDailyApi(req, res, decodeURIComponent(dailyMatch[1]));
+    handleDailyApi(req, res, decodeURIComponent(dailyMatch[1]), urlObj);
     return;
   }
 
@@ -288,13 +295,13 @@ function handleStatic(req, res) {
 
   const soloBoardMatch = urlObj.pathname.match(/^\/api\/leaderboard\/(solo|solo-hard)$/);
   if (soloBoardMatch) {
-    handleSoloLeaderboardApi(req, res, soloBoardMatch[1]);
+    handleSoloLeaderboardApi(req, res, soloBoardMatch[1], urlObj);
     return;
   }
 
   const advBoardMatch = urlObj.pathname.match(/^\/api\/leaderboard\/adventure\/([^/]+)$/);
   if (advBoardMatch) {
-    handleAdventureLeaderboardApi(req, res, decodeURIComponent(advBoardMatch[1]));
+    handleAdventureLeaderboardApi(req, res, decodeURIComponent(advBoardMatch[1]), urlObj);
     return;
   }
 

@@ -707,19 +707,70 @@ export function recordDailyHistoryEntry(entry: {
   return trimmed;
 }
 
-function getDailyApiUrl(dateKey: string): string {
+export interface DailyLeaderboardResponse {
+  entries: DailyLeaderboardEntry[];
+  totalPlayers: number;
+  selfRank: number | null;
+  selfEntry: DailyLeaderboardEntry | null;
+}
+
+function getDailyApiUrl(dateKey: string, lookup?: { clientId?: string; name?: string }): string {
   const base = Capacitor.isNativePlatform() ? getPublicOrigin() : '';
-  return `${base}/api/daily/${encodeURIComponent(dateKey)}`;
+  const params = new URLSearchParams();
+  if (lookup?.clientId) params.set('clientId', lookup.clientId);
+  if (lookup?.name) params.set('name', lookup.name);
+  const qs = params.toString();
+  return `${base}/api/daily/${encodeURIComponent(dateKey)}${qs ? `?${qs}` : ''}`;
+}
+
+function parseDailyResponse(data: Partial<DailyLeaderboardResponse>): DailyLeaderboardResponse {
+  const entries = Array.isArray(data.entries) ? data.entries : [];
+  return {
+    entries,
+    totalPlayers: typeof data.totalPlayers === 'number' ? data.totalPlayers : entries.length,
+    selfRank: typeof data.selfRank === 'number' ? data.selfRank : null,
+    selfEntry: data.selfEntry ?? null,
+  };
+}
+
+export async function fetchDailyLeaderboardView(
+  dateKey: string,
+  lookup?: { clientId?: string; name?: string },
+): Promise<DailyLeaderboardResponse> {
+  try {
+    const res = await fetch(getDailyApiUrl(dateKey, lookup), { cache: 'no-store' });
+    if (!res.ok) return { entries: [], totalPlayers: 0, selfRank: null, selfEntry: null };
+    return parseDailyResponse((await res.json()) as Partial<DailyLeaderboardResponse>);
+  } catch {
+    return { entries: [], totalPlayers: 0, selfRank: null, selfEntry: null };
+  }
 }
 
 export async function fetchDailyLeaderboard(dateKey: string): Promise<DailyLeaderboardEntry[]> {
+  return (await fetchDailyLeaderboardView(dateKey)).entries;
+}
+
+export async function submitDailyScoreView(
+  dateKey: string,
+  payload: {
+    name: string;
+    score: number;
+    supernovas: number;
+    moves: number;
+    clientId?: string;
+    previousName?: string;
+  },
+): Promise<DailyLeaderboardResponse | null> {
   try {
-    const res = await fetch(getDailyApiUrl(dateKey), { cache: 'no-store' });
-    if (!res.ok) return [];
-    const data = (await res.json()) as { entries?: DailyLeaderboardEntry[] };
-    return Array.isArray(data.entries) ? data.entries : [];
+    const res = await fetch(getDailyApiUrl(dateKey), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) return null;
+    return parseDailyResponse((await res.json()) as Partial<DailyLeaderboardResponse>);
   } catch {
-    return [];
+    return null;
   }
 }
 
@@ -734,18 +785,8 @@ export async function submitDailyScore(
     previousName?: string;
   },
 ): Promise<DailyLeaderboardEntry[] | null> {
-  try {
-    const res = await fetch(getDailyApiUrl(dateKey), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    if (!res.ok) return null;
-    const data = (await res.json()) as { entries?: DailyLeaderboardEntry[] };
-    return Array.isArray(data.entries) ? data.entries : [];
-  } catch {
-    return null;
-  }
+  const res = await submitDailyScoreView(dateKey, payload);
+  return res ? res.entries : null;
 }
 
 export interface ShareSummaryParams {

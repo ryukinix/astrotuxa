@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import { sanitizeName } from './rooms.mjs';
 
-export const MAX_LEADERBOARD_ENTRIES = 10;
+export const MAX_STORED_ENTRIES = 1000;
+export const MAX_VISIBLE_ENTRIES = 100;
 export const MAX_DAILY_DAYS = 30;
 export const DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
 export const CLIENT_ID_RE = /^[a-zA-Z0-9_-]{4,48}$/;
@@ -42,24 +43,46 @@ function findEntryIndex(list, { clientId, normalized, prevNormalized }) {
   return -1;
 }
 
-function toPublicScoreEntries(entries) {
-  return (entries || []).map((e) => ({
+function toPublicScoreEntry(e) {
+  return {
     name: e.name,
     score: e.score,
     supernovas: e.supernovas,
     moves: e.moves,
     updatedAt: e.updatedAt,
-  }));
+  };
 }
 
-function toPublicAdventureEntries(entries) {
-  return (entries || []).map((e) => ({
+function toPublicAdventureEntry(e) {
+  return {
     name: e.name,
     score: e.score,
     stars: e.stars,
     moves: e.moves,
     updatedAt: e.updatedAt,
-  }));
+  };
+}
+
+function buildPublicView(list, toPublic, lookup = {}) {
+  const full = Array.isArray(list) ? list : [];
+  const visible = full.slice(0, MAX_VISIBLE_ENTRIES).map(toPublic);
+  const clientId = normalizeClientId(lookup.clientId);
+  const normalized =
+    typeof lookup.name === 'string' && lookup.name.trim()
+      ? sanitizeName(lookup.name, '').toLocaleLowerCase('pt-BR')
+      : '';
+
+  let selfIdx = -1;
+  if (clientId || normalized) {
+    selfIdx = findEntryIndex(full, { clientId, normalized, prevNormalized: '' });
+  }
+
+  return {
+    entries: visible,
+    totalPlayers: full.length,
+    selfRank: selfIdx >= 0 ? selfIdx + 1 : null,
+    selfEntry: selfIdx >= 0 ? toPublic(full[selfIdx]) : null,
+  };
 }
 
 function sortScoreEntries(list) {
@@ -74,6 +97,7 @@ function sortAdventureEntries(list) {
 
 /**
  * Persistent leaderboard store for Daily, Solo (Classic & Hard), and per-stage Adventure.
+ * Stores up to MAX_STORED_ENTRIES per board and returns Top MAX_VISIBLE_ENTRIES plus selfRank/totalPlayers.
  */
 export function createLeaderboardStore({ dailyFile, boardsFile }) {
   /** @type {Record<string, Array<{ name: string; score: number; supernovas: number; moves: number; updatedAt: number; clientId?: string }>>} */
@@ -157,7 +181,7 @@ export function createLeaderboardStore({ dailyFile, boardsFile }) {
     const existingIdx = findEntryIndex(next, { clientId, normalized, prevNormalized });
 
     if (score <= 0 && existingIdx < 0) {
-      return { entries: next, changed: false };
+      return { entries: next, changed: false, lookup: { clientId, name } };
     }
 
     if (existingIdx >= 0) {
@@ -184,44 +208,56 @@ export function createLeaderboardStore({ dailyFile, boardsFile }) {
     }
 
     sortScoreEntries(next);
-    return { entries: next.slice(0, MAX_LEADERBOARD_ENTRIES), changed: true };
+    return {
+      entries: next.slice(0, MAX_STORED_ENTRIES),
+      changed: true,
+      lookup: { clientId, name },
+    };
   }
 
-  function getDailyBoard(dateKey) {
-    return toPublicScoreEntries(dailyLeaderboards[dateKey] || []);
+  function getDailyBoardView(dateKey, lookup = {}) {
+    return buildPublicView(dailyLeaderboards[dateKey] || [], toPublicScoreEntry, lookup);
   }
 
-  function submitDaily(dateKey, payload) {
-    const { entries, changed } = upsertScoreList(dailyLeaderboards[dateKey] || [], payload);
+  function submitDailyView(dateKey, payload) {
+    const { entries, changed, lookup } = upsertScoreList(dailyLeaderboards[dateKey] || [], payload);
     if (changed) {
       dailyLeaderboards[dateKey] = entries;
       saveDaily();
     }
-    return toPublicScoreEntries(dailyLeaderboards[dateKey] || entries);
+    return buildPublicView(dailyLeaderboards[dateKey] || entries, toPublicScoreEntry, lookup);
   }
 
-  function getScoreBoard(boardId) {
-    if (!SOLO_BOARDS.has(boardId)) return [];
-    return toPublicScoreEntries(boards[boardId] || []);
+  function getScoreBoardView(boardId, lookup = {}) {
+    if (!SOLO_BOARDS.has(boardId)) {
+      return { entries: [], totalPlayers: 0, selfRank: null, selfEntry: null };
+    }
+    return buildPublicView(boards[boardId] || [], toPublicScoreEntry, lookup);
   }
 
-  function submitScore(boardId, payload) {
-    if (!SOLO_BOARDS.has(boardId)) return [];
-    const { entries, changed } = upsertScoreList(boards[boardId] || [], payload);
+  function submitScoreView(boardId, payload) {
+    if (!SOLO_BOARDS.has(boardId)) {
+      return { entries: [], totalPlayers: 0, selfRank: null, selfEntry: null };
+    }
+    const { entries, changed, lookup } = upsertScoreList(boards[boardId] || [], payload);
     if (changed) {
       boards[boardId] = entries;
       saveBoards();
     }
-    return toPublicScoreEntries(boards[boardId] || entries);
+    return buildPublicView(boards[boardId] || entries, toPublicScoreEntry, lookup);
   }
 
-  function getAdventureBoard(stageId) {
-    if (!STAGE_ID_RE.test(stageId)) return [];
-    return toPublicAdventureEntries(boards.adventure[stageId] || []);
+  function getAdventureBoardView(stageId, lookup = {}) {
+    if (!STAGE_ID_RE.test(stageId)) {
+      return { entries: [], totalPlayers: 0, selfRank: null, selfEntry: null };
+    }
+    return buildPublicView(boards.adventure[stageId] || [], toPublicAdventureEntry, lookup);
   }
 
-  function submitAdventure(stageId, payload) {
-    if (!STAGE_ID_RE.test(stageId)) return [];
+  function submitAdventureView(stageId, payload) {
+    if (!STAGE_ID_RE.test(stageId)) {
+      return { entries: [], totalPlayers: 0, selfRank: null, selfEntry: null };
+    }
     const name = sanitizeName(payload.name, 'Viajante');
     const previousName =
       typeof payload.previousName === 'string' && payload.previousName.trim()
@@ -238,7 +274,7 @@ export function createLeaderboardStore({ dailyFile, boardsFile }) {
     const existingIdx = findEntryIndex(next, { clientId, normalized, prevNormalized });
 
     if (score <= 0 && existingIdx < 0) {
-      return toPublicAdventureEntries(next);
+      return buildPublicView(next, toPublicAdventureEntry, { clientId, name });
     }
 
     if (existingIdx >= 0) {
@@ -266,9 +302,9 @@ export function createLeaderboardStore({ dailyFile, boardsFile }) {
     }
 
     sortAdventureEntries(next);
-    boards.adventure[stageId] = next.slice(0, MAX_LEADERBOARD_ENTRIES);
+    boards.adventure[stageId] = next.slice(0, MAX_STORED_ENTRIES);
     saveBoards();
-    return toPublicAdventureEntries(boards.adventure[stageId]);
+    return buildPublicView(boards.adventure[stageId], toPublicAdventureEntry, { clientId, name });
   }
 
   function renameInList(list, { clientId, name, prevNormalized }) {
@@ -334,12 +370,18 @@ export function createLeaderboardStore({ dailyFile, boardsFile }) {
   }
 
   return {
-    getDailyBoard,
-    submitDaily,
-    getScoreBoard,
-    submitScore,
-    getAdventureBoard,
-    submitAdventure,
+    getDailyBoard: (dateKey) => getDailyBoardView(dateKey).entries,
+    submitDaily: (dateKey, payload) => submitDailyView(dateKey, payload).entries,
+    getScoreBoard: (boardId) => getScoreBoardView(boardId).entries,
+    submitScore: (boardId, payload) => submitScoreView(boardId, payload).entries,
+    getAdventureBoard: (stageId) => getAdventureBoardView(stageId).entries,
+    submitAdventure: (stageId, payload) => submitAdventureView(stageId, payload).entries,
+    getDailyBoardView,
+    submitDailyView,
+    getScoreBoardView,
+    submitScoreView,
+    getAdventureBoardView,
+    submitAdventureView,
     renamePlayer,
   };
 }

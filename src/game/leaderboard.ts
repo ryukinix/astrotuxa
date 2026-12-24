@@ -22,6 +22,13 @@ export interface AdventureStageLeaderboardEntry {
   updatedAt: number;
 }
 
+export interface LeaderboardView<T> {
+  entries: T[];
+  totalPlayers: number;
+  selfRank: number | null;
+  selfEntry: T | null;
+}
+
 export interface HeaderRecordView {
   label: string;
   value: number;
@@ -35,26 +42,49 @@ function getApiOrigin(): string {
   return Capacitor.isNativePlatform() ? getPublicOrigin() : '';
 }
 
-function getSoloApiUrl(board: SoloBoardId): string {
-  return `${getApiOrigin()}/api/leaderboard/${board}`;
+function buildQuery(lookup?: { clientId?: string; name?: string }): string {
+  const params = new URLSearchParams();
+  if (lookup?.clientId) params.set('clientId', lookup.clientId);
+  if (lookup?.name) params.set('name', lookup.name);
+  const qs = params.toString();
+  return qs ? `?${qs}` : '';
 }
 
-function getAdventureStageApiUrl(stageId: string): string {
-  return `${getApiOrigin()}/api/leaderboard/adventure/${encodeURIComponent(stageId)}`;
+function getSoloApiUrl(board: SoloBoardId, lookup?: { clientId?: string; name?: string }): string {
+  return `${getApiOrigin()}/api/leaderboard/${board}${buildQuery(lookup)}`;
+}
+
+function getAdventureStageApiUrl(
+  stageId: string,
+  lookup?: { clientId?: string; name?: string },
+): string {
+  return `${getApiOrigin()}/api/leaderboard/adventure/${encodeURIComponent(stageId)}${buildQuery(lookup)}`;
 }
 
 function getRenameApiUrl(): string {
   return `${getApiOrigin()}/api/leaderboard/rename`;
 }
 
-export async function fetchSoloLeaderboard(board: SoloBoardId): Promise<ScoreLeaderboardEntry[]> {
+function parseView<T>(data: Partial<LeaderboardView<T>>): LeaderboardView<T> {
+  const entries = Array.isArray(data.entries) ? data.entries : [];
+  return {
+    entries,
+    totalPlayers: typeof data.totalPlayers === 'number' ? data.totalPlayers : entries.length,
+    selfRank: typeof data.selfRank === 'number' ? data.selfRank : null,
+    selfEntry: data.selfEntry ?? null,
+  };
+}
+
+export async function fetchSoloLeaderboard(
+  board: SoloBoardId,
+  lookup?: { clientId?: string; name?: string },
+): Promise<LeaderboardView<ScoreLeaderboardEntry>> {
   try {
-    const res = await fetch(getSoloApiUrl(board), { cache: 'no-store' });
-    if (!res.ok) return [];
-    const data = (await res.json()) as { entries?: ScoreLeaderboardEntry[] };
-    return Array.isArray(data.entries) ? data.entries : [];
+    const res = await fetch(getSoloApiUrl(board, lookup), { cache: 'no-store' });
+    if (!res.ok) return { entries: [], totalPlayers: 0, selfRank: null, selfEntry: null };
+    return parseView<ScoreLeaderboardEntry>(await res.json());
   } catch {
-    return [];
+    return { entries: [], totalPlayers: 0, selfRank: null, selfEntry: null };
   }
 }
 
@@ -68,7 +98,7 @@ export async function submitSoloLeaderboard(
     clientId?: string;
     previousName?: string;
   },
-): Promise<ScoreLeaderboardEntry[] | null> {
+): Promise<LeaderboardView<ScoreLeaderboardEntry> | null> {
   try {
     const res = await fetch(getSoloApiUrl(board), {
       method: 'POST',
@@ -76,8 +106,7 @@ export async function submitSoloLeaderboard(
       body: JSON.stringify(payload),
     });
     if (!res.ok) return null;
-    const data = (await res.json()) as { entries?: ScoreLeaderboardEntry[] };
-    return Array.isArray(data.entries) ? data.entries : [];
+    return parseView<ScoreLeaderboardEntry>(await res.json());
   } catch {
     return null;
   }
@@ -85,14 +114,14 @@ export async function submitSoloLeaderboard(
 
 export async function fetchAdventureStageLeaderboard(
   stageId: string,
-): Promise<AdventureStageLeaderboardEntry[]> {
+  lookup?: { clientId?: string; name?: string },
+): Promise<LeaderboardView<AdventureStageLeaderboardEntry>> {
   try {
-    const res = await fetch(getAdventureStageApiUrl(stageId), { cache: 'no-store' });
-    if (!res.ok) return [];
-    const data = (await res.json()) as { entries?: AdventureStageLeaderboardEntry[] };
-    return Array.isArray(data.entries) ? data.entries : [];
+    const res = await fetch(getAdventureStageApiUrl(stageId, lookup), { cache: 'no-store' });
+    if (!res.ok) return { entries: [], totalPlayers: 0, selfRank: null, selfEntry: null };
+    return parseView<AdventureStageLeaderboardEntry>(await res.json());
   } catch {
-    return [];
+    return { entries: [], totalPlayers: 0, selfRank: null, selfEntry: null };
   }
 }
 
@@ -106,7 +135,7 @@ export async function submitAdventureStageLeaderboard(
     clientId?: string;
     previousName?: string;
   },
-): Promise<AdventureStageLeaderboardEntry[] | null> {
+): Promise<LeaderboardView<AdventureStageLeaderboardEntry> | null> {
   try {
     const res = await fetch(getAdventureStageApiUrl(stageId), {
       method: 'POST',
@@ -114,8 +143,7 @@ export async function submitAdventureStageLeaderboard(
       body: JSON.stringify(payload),
     });
     if (!res.ok) return null;
-    const data = (await res.json()) as { entries?: AdventureStageLeaderboardEntry[] };
-    return Array.isArray(data.entries) ? data.entries : [];
+    return parseView<AdventureStageLeaderboardEntry>(await res.json());
   } catch {
     return null;
   }

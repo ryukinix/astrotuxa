@@ -2,11 +2,10 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ADVENTURE_STAGES } from '../game/adventure';
 import { pickRandomAstronomyName } from '../game/astronomyNames';
 import {
-  fetchDailyLeaderboard,
+  fetchDailyLeaderboardView,
   getDailyModifierTags,
-  submitDailyScore,
+  submitDailyScoreView,
   type DailyChallengeInfo,
-  type DailyLeaderboardEntry,
 } from '../game/daily';
 import {
   fetchAdventureStageLeaderboard,
@@ -42,6 +41,20 @@ type ActiveRow =
   | { kind: 'score'; entry: ScoreLeaderboardEntry }
   | { kind: 'adventure'; entry: AdventureStageLeaderboardEntry };
 
+interface BoardState {
+  rows: ActiveRow[];
+  totalPlayers: number;
+  selfRank: number | null;
+  selfRow: ActiveRow | null;
+}
+
+const EMPTY_BOARD: BoardState = {
+  rows: [],
+  totalPlayers: 0,
+  selfRank: null,
+  selfRow: null,
+};
+
 export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
   open,
   initialTab,
@@ -62,7 +75,7 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
   const [soloBoard, setSoloBoard] = useState<SoloBoardId>(initialSoloHard ? 'solo-hard' : 'solo');
   const [selectedStageId, setSelectedStageId] = useState<string>(initialStageId);
 
-  const [rows, setRows] = useState<ActiveRow[]>([]);
+  const [boardState, setBoardState] = useState<BoardState>(EMPTY_BOARD);
   const [loading, setLoading] = useState(false);
   const [editingName, setEditingName] = useState(false);
   const [savingName, setSavingName] = useState(false);
@@ -120,26 +133,32 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
     const loadCurrentBoard = async () => {
       const snap = latestPropsRef.current;
       const cleanName = snap.defaultName.trim() || pickRandomAstronomyName();
+      const lookup = { clientId: snap.clientId, name: cleanName };
 
       if (activeTab === 'daily') {
-        let list: DailyLeaderboardEntry[] | null = null;
-        if (snap.dailyBest.score > 0) {
-          list = await submitDailyScore(dailyInfo.dateKey, {
-            name: cleanName,
-            score: snap.dailyBest.score,
-            supernovas: snap.dailyBest.supernovas,
-            moves: snap.dailyBest.moves,
-            clientId: snap.clientId,
-          });
-          if (list) {
-            snap.onSynced?.(`daily:${dailyInfo.dateKey}`, cleanName, snap.dailyBest.score);
-          }
+        let view =
+          snap.dailyBest.score > 0
+            ? await submitDailyScoreView(dailyInfo.dateKey, {
+                name: cleanName,
+                score: snap.dailyBest.score,
+                supernovas: snap.dailyBest.supernovas,
+                moves: snap.dailyBest.moves,
+                clientId: snap.clientId,
+              })
+            : null;
+        if (view && snap.dailyBest.score > 0) {
+          snap.onSynced?.(`daily:${dailyInfo.dateKey}`, cleanName, snap.dailyBest.score);
         }
-        if (!list) {
-          list = await fetchDailyLeaderboard(dailyInfo.dateKey);
+        if (!view) {
+          view = await fetchDailyLeaderboardView(dailyInfo.dateKey, lookup);
         }
         if (!cancelled) {
-          setRows(list.map((entry) => ({ kind: 'score', entry })));
+          setBoardState({
+            rows: view.entries.map((entry) => ({ kind: 'score', entry })),
+            totalPlayers: view.totalPlayers,
+            selfRank: view.selfRank,
+            selfRow: view.selfEntry ? { kind: 'score', entry: view.selfEntry } : null,
+          });
           setLoading(false);
         }
         return;
@@ -147,24 +166,29 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
 
       if (activeTab === 'solo') {
         const best = soloBoard === 'solo-hard' ? snap.hardBest : snap.soloBest;
-        let list: ScoreLeaderboardEntry[] | null = null;
-        if (best.score > 0) {
-          list = await submitSoloLeaderboard(soloBoard, {
-            name: cleanName,
-            score: best.score,
-            supernovas: best.supernovas,
-            moves: best.moves,
-            clientId: snap.clientId,
-          });
-          if (list) {
-            snap.onSynced?.(soloBoard, cleanName, best.score);
-          }
+        let view =
+          best.score > 0
+            ? await submitSoloLeaderboard(soloBoard, {
+                name: cleanName,
+                score: best.score,
+                supernovas: best.supernovas,
+                moves: best.moves,
+                clientId: snap.clientId,
+              })
+            : null;
+        if (view && best.score > 0) {
+          snap.onSynced?.(soloBoard, cleanName, best.score);
         }
-        if (!list) {
-          list = await fetchSoloLeaderboard(soloBoard);
+        if (!view) {
+          view = await fetchSoloLeaderboard(soloBoard, lookup);
         }
         if (!cancelled) {
-          setRows(list.map((entry) => ({ kind: 'score', entry })));
+          setBoardState({
+            rows: view.entries.map((entry) => ({ kind: 'score', entry })),
+            totalPlayers: view.totalPlayers,
+            selfRank: view.selfRank,
+            selfRow: view.selfEntry ? { kind: 'score', entry: view.selfEntry } : null,
+          });
           setLoading(false);
         }
         return;
@@ -172,24 +196,29 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
 
       // Adventure per-stage leaderboard
       const stageProgress = snap.adventureProgress[selectedStageId];
-      let list: AdventureStageLeaderboardEntry[] | null = null;
-      if (stageProgress?.completed && stageProgress.bestScore > 0) {
-        list = await submitAdventureStageLeaderboard(selectedStageId, {
-          name: cleanName,
-          score: stageProgress.bestScore,
-          stars: stageProgress.stars,
-          moves: 0,
-          clientId: snap.clientId,
-        });
-        if (list) {
-          snap.onSynced?.(`adventure:${selectedStageId}`, cleanName, stageProgress.bestScore);
-        }
+      let view =
+        stageProgress?.completed && stageProgress.bestScore > 0
+          ? await submitAdventureStageLeaderboard(selectedStageId, {
+              name: cleanName,
+              score: stageProgress.bestScore,
+              stars: stageProgress.stars,
+              moves: 0,
+              clientId: snap.clientId,
+            })
+          : null;
+      if (view && stageProgress?.completed && stageProgress.bestScore > 0) {
+        snap.onSynced?.(`adventure:${selectedStageId}`, cleanName, stageProgress.bestScore);
       }
-      if (!list) {
-        list = await fetchAdventureStageLeaderboard(selectedStageId);
+      if (!view) {
+        view = await fetchAdventureStageLeaderboard(selectedStageId, lookup);
       }
       if (!cancelled) {
-        setRows(list.map((entry) => ({ kind: 'adventure', entry })));
+        setBoardState({
+          rows: view.entries.map((entry) => ({ kind: 'adventure', entry })),
+          totalPlayers: view.totalPlayers,
+          selfRank: view.selfRank,
+          selfRow: view.selfEntry ? { kind: 'adventure', entry: view.selfEntry } : null,
+        });
         setLoading(false);
       }
     };
@@ -201,6 +230,8 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
   }, [open, activeTab, soloBoard, selectedStageId, dailyInfo.dateKey]);
 
   if (!open) return null;
+
+  const { rows, totalPlayers, selfRank, selfRow } = boardState;
 
   const hasSavedRecordOnActiveBoard = (() => {
     if (activeTab === 'daily') return dailyBest.score > 0;
@@ -216,6 +247,7 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
     if (savingName) return;
     const cleanName = draftName.trim() || pickRandomAstronomyName();
     const prevName = defaultName;
+    const lookup = { clientId, name: cleanName };
     onNameChange(cleanName);
     setDraftName(cleanName);
     setSavingName(true);
@@ -228,12 +260,11 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
       dateKey: dailyInfo.dateKey,
     });
 
-    // Refresh the currently visible board immediately with the new name
     let refreshed = false;
     if (activeTab === 'daily') {
-      const list =
+      const view =
         dailyBest.score > 0
-          ? await submitDailyScore(dailyInfo.dateKey, {
+          ? await submitDailyScoreView(dailyInfo.dateKey, {
               name: cleanName,
               previousName: prevName,
               score: dailyBest.score,
@@ -241,9 +272,14 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
               moves: dailyBest.moves,
               clientId,
             })
-          : await fetchDailyLeaderboard(dailyInfo.dateKey);
-      if (list) {
-        setRows(list.map((entry) => ({ kind: 'score', entry })));
+          : await fetchDailyLeaderboardView(dailyInfo.dateKey, lookup);
+      if (view) {
+        setBoardState({
+          rows: view.entries.map((entry) => ({ kind: 'score', entry })),
+          totalPlayers: view.totalPlayers,
+          selfRank: view.selfRank,
+          selfRow: view.selfEntry ? { kind: 'score', entry: view.selfEntry } : null,
+        });
         if (dailyBest.score > 0) {
           onSynced?.(`daily:${dailyInfo.dateKey}`, cleanName, dailyBest.score);
         }
@@ -251,7 +287,7 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
       }
     } else if (activeTab === 'solo') {
       const best = soloBoard === 'solo-hard' ? hardBest : soloBest;
-      const list =
+      const view =
         best.score > 0
           ? await submitSoloLeaderboard(soloBoard, {
               name: cleanName,
@@ -261,9 +297,14 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
               moves: best.moves,
               clientId,
             })
-          : await fetchSoloLeaderboard(soloBoard);
-      if (list) {
-        setRows(list.map((entry) => ({ kind: 'score', entry })));
+          : await fetchSoloLeaderboard(soloBoard, lookup);
+      if (view) {
+        setBoardState({
+          rows: view.entries.map((entry) => ({ kind: 'score', entry })),
+          totalPlayers: view.totalPlayers,
+          selfRank: view.selfRank,
+          selfRow: view.selfEntry ? { kind: 'score', entry: view.selfEntry } : null,
+        });
         if (best.score > 0) {
           onSynced?.(soloBoard, cleanName, best.score);
         }
@@ -271,7 +312,7 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
       }
     } else {
       const stageProg = adventureProgress[selectedStageId];
-      const list =
+      const view =
         stageProg?.completed && stageProg.bestScore > 0
           ? await submitAdventureStageLeaderboard(selectedStageId, {
               name: cleanName,
@@ -281,9 +322,14 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
               moves: 0,
               clientId,
             })
-          : await fetchAdventureStageLeaderboard(selectedStageId);
-      if (list) {
-        setRows(list.map((entry) => ({ kind: 'adventure', entry })));
+          : await fetchAdventureStageLeaderboard(selectedStageId, lookup);
+      if (view) {
+        setBoardState({
+          rows: view.entries.map((entry) => ({ kind: 'adventure', entry })),
+          totalPlayers: view.totalPlayers,
+          selfRank: view.selfRank,
+          selfRow: view.selfEntry ? { kind: 'adventure', entry: view.selfEntry } : null,
+        });
         if (stageProg?.completed && stageProg.bestScore > 0) {
           onSynced?.(`adventure:${selectedStageId}`, cleanName, stageProg.bestScore);
         }
@@ -297,21 +343,42 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
   };
 
   const normalizedSelf = defaultName.trim().toLocaleLowerCase('pt-BR');
-  const activeStageObj = ADVENTURE_STAGES.find((s) => s.id === selectedStageId) ?? ADVENTURE_STAGES[0];
+  const activeStageObj =
+    ADVENTURE_STAGES.find((s) => s.id === selectedStageId) ?? ADVENTURE_STAGES[0];
   const emptyNote =
     activeTab === 'daily'
-      ? 'Nenhuma pontuação registrada hoje ainda. Jogue o Diário para estrear no Top 10!'
+      ? 'Nenhuma pontuação registrada hoje ainda. Jogue o Diário para estrear no ranking!'
       : activeTab === 'solo'
         ? soloBoard === 'solo-hard'
-          ? 'Nenhuma pontuação no Solo Hard ainda. Ative 🔥 Hard e estreie no Top 10!'
-          : 'Nenhuma pontuação no Solo ainda. Jogue para estrear no Top 10!'
-        : `Nenhuma vitória registrada em ${activeStageObj.icon} ${activeStageObj.name} ainda. Conclua a fase para estrear no Top 10!`;
+          ? 'Nenhuma pontuação no Solo Hard ainda. Ative 🔥 Hard e estreie no ranking!'
+          : 'Nenhuma pontuação no Solo ainda. Jogue para estrear no ranking!'
+        : `Nenhuma vitória registrada em ${activeStageObj.icon} ${activeStageObj.name} ainda. Conclua a fase para estrear no ranking!`;
+
+  const showPinnedSelfRow = selfRank !== null && selfRank > rows.length && selfRow !== null;
+
+  const renderRankRow = (row: ActiveRow, rankNum: number, isSelf: boolean, key: string) => (
+    <li key={key} className={`daily-rank-row ${isSelf ? 'is-self' : ''}`}>
+      <span className="daily-rank-pos">#{rankNum}</span>
+      <span className="daily-rank-name">{row.entry.name}</span>
+      {row.kind === 'adventure' ? (
+        <span
+          className="daily-rank-meta adventure-rank-stars"
+          aria-label={`${row.entry.stars} estrelas`}
+        >
+          {'★'.repeat(row.entry.stars)}
+        </span>
+      ) : (
+        <span className="daily-rank-meta">💥×{row.entry.supernovas}</span>
+      )}
+      <strong className="daily-rank-score">{row.entry.score.toLocaleString('pt-BR')}</strong>
+    </li>
+  );
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal-card daily-modal-card" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
-          <h2>🏆 Ranking Top 10</h2>
+          <h2>🏆 Ranking</h2>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="Fechar">
             ✕
           </button>
@@ -415,10 +482,19 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
                 <div className="daily-identity-info">
                   <span className="daily-identity-label">Você:</span>
                   <strong className="daily-identity-name">{defaultName}</strong>
-                  {hasSavedRecordOnActiveBoard && (
-                    <span className="daily-saved-tag" title="Pontuação sincronizada automaticamente">
-                      ✓ Salvo
+                  {selfRank !== null && totalPlayers > 0 ? (
+                    <span className="daily-rank-pill" title="Sua posição neste ranking">
+                      #{selfRank} de {totalPlayers}
                     </span>
+                  ) : (
+                    hasSavedRecordOnActiveBoard && (
+                      <span
+                        className="daily-saved-tag"
+                        title="Pontuação sincronizada automaticamente"
+                      >
+                        ✓ Salvo
+                      </span>
+                    )
                   )}
                 </div>
                 <button
@@ -482,35 +558,34 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
           ) : rows.length === 0 ? (
             <p className="daily-empty-note">{emptyNote}</p>
           ) : (
-            <ol className="daily-rank-list">
-              {rows.map((row, idx) => {
-                const isSelf =
-                  normalizedSelf.length > 0 &&
-                  row.entry.name.toLocaleLowerCase('pt-BR') === normalizedSelf;
-                return (
-                  <li
-                    key={`${row.entry.name}-${idx}`}
-                    className={`daily-rank-row ${isSelf ? 'is-self' : ''}`}
-                  >
-                    <span className="daily-rank-pos">#{idx + 1}</span>
-                    <span className="daily-rank-name">{row.entry.name}</span>
-                    {row.kind === 'adventure' ? (
-                      <span
-                        className="daily-rank-meta adventure-rank-stars"
-                        aria-label={`${row.entry.stars} estrelas`}
-                      >
-                        {'★'.repeat(row.entry.stars)}
-                      </span>
-                    ) : (
-                      <span className="daily-rank-meta">💥×{row.entry.supernovas}</span>
-                    )}
-                    <strong className="daily-rank-score">
-                      {row.entry.score.toLocaleString('pt-BR')}
-                    </strong>
-                  </li>
-                );
-              })}
-            </ol>
+            <>
+              <ol className="daily-rank-list">
+                {rows.map((row, idx) => {
+                  const rankNum = idx + 1;
+                  const isSelf =
+                    selfRank !== null
+                      ? rankNum === selfRank
+                      : normalizedSelf.length > 0 &&
+                        row.entry.name.toLocaleLowerCase('pt-BR') === normalizedSelf;
+                  return renderRankRow(row, rankNum, isSelf, `${row.entry.name}-${idx}`);
+                })}
+              </ol>
+
+              {showPinnedSelfRow && selfRow && selfRank !== null && (
+                <div className="leaderboard-self-pinned">
+                  <span className="leaderboard-self-divider">Sua posição</span>
+                  <ol className="daily-rank-list is-pinned">
+                    {renderRankRow(selfRow, selfRank, true, `self-${selfRank}`)}
+                  </ol>
+                </div>
+              )}
+
+              <p className="leaderboard-footer-note">
+                {totalPlayers > rows.length
+                  ? `Exibindo Top ${rows.length} de ${totalPlayers.toLocaleString('pt-BR')} jogadores`
+                  : `${totalPlayers.toLocaleString('pt-BR')} ${totalPlayers === 1 ? 'jogador' : 'jogadores'} no ranking`}
+              </p>
+            </>
           )}
         </div>
       </div>
