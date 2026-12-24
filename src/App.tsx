@@ -133,7 +133,14 @@ import { BoardView, type CursorPos } from './components/BoardView';
 import { TileView } from './components/TileView';
 import { MultiplayerModal, type CpuModeType } from './components/MultiplayerModal';
 import { RulesModal } from './components/RulesModal';
-import { DailyLeaderboardModal } from './components/DailyLeaderboardModal';
+import {
+  resolveHeaderRecord,
+  submitAdventureStageLeaderboard,
+  submitSoloLeaderboard,
+  type LeaderboardTab,
+  type SoloBoardId,
+} from './game/leaderboard';
+import { LeaderboardModal } from './components/LeaderboardModal';
 import { ProfileModal } from './components/ProfileModal';
 import { PuzzlesModal } from './components/PuzzlesModal';
 import { AdventureModal } from './components/AdventureModal';
@@ -446,7 +453,12 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
   );
   const [muted, setMuted] = useState<boolean>(() => loadMuted());
   const [rulesOpen, setRulesOpen] = useState(false);
-  const [dailyModalOpen, setDailyModalOpen] = useState(false);
+  const [leaderboardModalOpen, setLeaderboardModalOpen] = useState(false);
+  const [leaderboardLaunch, setLeaderboardLaunch] = useState<{
+    tab: LeaderboardTab;
+    soloHard: boolean;
+    stageId: string;
+  }>({ tab: 'solo', soloHard: false, stageId: ADVENTURE_STAGES[0]?.id ?? 'earth' });
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [puzzlesModalOpen, setPuzzlesModalOpen] = useState(false);
   const [adventureModalOpen, setAdventureModalOpen] = useState(false);
@@ -765,6 +777,94 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
     flushDailyLeaderboardSync,
   ]);
 
+  const soloSyncRef = useRef<{ board: SoloBoardId; score: number; name: string }>({
+    board: 'solo',
+    score: 0,
+    name: '',
+  });
+  const soloSyncTimerRef = useRef<number | null>(null);
+
+  const flushSoloLeaderboardSync = useCallback(
+    (payload?: { hardMode: boolean; score: number; supernovas: number; moves: number }) => {
+      const hardMode = payload ? payload.hardMode : Boolean(gameStateRef.current.hardMode);
+      const board: SoloBoardId = hardMode ? 'solo-hard' : 'solo';
+      const localBest = hardMode ? hardBestScore : bestScore;
+      const score = payload
+        ? Math.max(payload.score, localBest)
+        : Math.max(activeModeRef.current === 'solo' ? gameStateRef.current.score : 0, localBest);
+      if (score <= 0) return;
+
+      const name = playerNameRef.current.trim() || pickRandomAstronomyName();
+      if (!loadPlayerName()) {
+        savePlayerName(name);
+      }
+
+      const last = soloSyncRef.current;
+      if (last.board === board && last.score >= score && last.name === name) {
+        return;
+      }
+
+      const supernovas = payload?.supernovas ?? gameStateRef.current.supernovas;
+      const moves = payload?.moves ?? gameStateRef.current.moves;
+
+      soloSyncRef.current = { board, score, name };
+      void submitSoloLeaderboard(board, {
+        name,
+        score,
+        supernovas,
+        moves,
+        clientId: telemetryClientIdRef.current,
+      }).then((res) => {
+        if (
+          !res &&
+          soloSyncRef.current.board === board &&
+          soloSyncRef.current.score === score &&
+          soloSyncRef.current.name === name
+        ) {
+          soloSyncRef.current = { board: 'solo', score: 0, name: '' };
+        }
+      });
+    },
+    [bestScore, hardBestScore],
+  );
+
+  // Auto-submit Solo (Classic & Hard) score to the Top 10 leaderboard.
+  useEffect(() => {
+    if (activeMode !== 'solo' || gameState.score <= 0) return;
+    if (soloSyncTimerRef.current !== null) {
+      window.clearTimeout(soloSyncTimerRef.current);
+      soloSyncTimerRef.current = null;
+    }
+    const payload = {
+      hardMode: Boolean(gameState.hardMode),
+      score: gameState.score,
+      supernovas: gameState.supernovas,
+      moves: gameState.moves,
+    };
+    if (gameState.gameOver) {
+      flushSoloLeaderboardSync(payload);
+      return;
+    }
+    soloSyncTimerRef.current = window.setTimeout(() => {
+      soloSyncTimerRef.current = null;
+      flushSoloLeaderboardSync(payload);
+    }, 1400);
+    return () => {
+      if (soloSyncTimerRef.current !== null) {
+        window.clearTimeout(soloSyncTimerRef.current);
+        soloSyncTimerRef.current = null;
+      }
+    };
+  }, [
+    activeMode,
+    gameState.hardMode,
+    gameState.score,
+    gameState.supernovas,
+    gameState.moves,
+    gameState.gameOver,
+    flushSoloLeaderboardSync,
+  ]);
+
   // Flush snapshot on background/minimize and freeze offline Blitz timer while backgrounded.
   useEffect(() => {
     const handleBackgroundPause = () => {
@@ -777,6 +877,13 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
       persistSessionRef.current();
       if (activeModeRef.current === 'daily' && gameStateRef.current.score > 0) {
         flushDailyLeaderboardSync({
+          score: gameStateRef.current.score,
+          supernovas: gameStateRef.current.supernovas,
+          moves: gameStateRef.current.moves,
+        });
+      } else if (activeModeRef.current === 'solo' && gameStateRef.current.score > 0) {
+        flushSoloLeaderboardSync({
+          hardMode: Boolean(gameStateRef.current.hardMode),
           score: gameStateRef.current.score,
           supernovas: gameStateRef.current.supernovas,
           moves: gameStateRef.current.moves,
@@ -822,7 +929,7 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
       removeNativePause();
       removeNativeResume();
     };
-  }, [compFormat, compEndsAt, flushDailyLeaderboardSync]);
+  }, [compFormat, compEndsAt, flushDailyLeaderboardSync, flushSoloLeaderboardSync]);
 
   const updateBestIfNeeded = useCallback(
     (score: number, supernovas = 0, moves = 0, isHard = false) => {
@@ -1745,7 +1852,7 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
       setPlayerName(pickRandomAstronomyName());
     }
     setRulesOpen(false);
-    setDailyModalOpen(false);
+    setLeaderboardModalOpen(false);
     setProfileModalOpen(false);
     setPuzzlesModalOpen(false);
     setAdventureModalOpen(false);
@@ -1941,6 +2048,19 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
           });
           setAdventureStarsEarned(stars);
           setAdventureProgress(saveAdventureStageResult(activeStage.id, stars, finalState.score));
+          if (finalState.score > 0) {
+            const syncName = playerNameRef.current.trim() || pickRandomAstronomyName();
+            if (!loadPlayerName()) {
+              savePlayerName(syncName);
+            }
+            void submitAdventureStageLeaderboard(activeStage.id, {
+              name: syncName,
+              score: finalState.score,
+              stars,
+              moves: finalState.moves,
+              clientId: telemetryClientIdRef.current,
+            });
+          }
           setAdventureStatus('finishing');
           if (adventureEndTimerRef.current !== null) {
             window.clearTimeout(adventureEndTimerRef.current);
@@ -2286,8 +2406,8 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
         setAdventureModalOpen(false);
         return true;
       }
-      if (dailyModalOpen) {
-        setDailyModalOpen(false);
+      if (leaderboardModalOpen) {
+        setLeaderboardModalOpen(false);
         return true;
       }
       if (mpModalOpen) {
@@ -2304,8 +2424,8 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
   }, [
     adventureModalOpen,
     closeSocket,
-    dailyModalOpen,
     inspectingEndBoard,
+    leaderboardModalOpen,
     mpModalOpen,
     pendingConfirm,
     profileModalOpen,
@@ -3132,6 +3252,40 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
     activeMode === 'vs-cpu' ||
     activeMode === 'autoplay';
 
+  const headerRecord = useMemo(
+    () =>
+      resolveHeaderRecord({
+        activeMode,
+        hardMode: Boolean(gameState.hardMode),
+        bestScore,
+        hardBestScore,
+        dailyBest,
+        activeStageId: activeStage?.id ?? null,
+        adventureProgress,
+      }),
+    [
+      activeMode,
+      gameState.hardMode,
+      bestScore,
+      hardBestScore,
+      dailyBest,
+      activeStage?.id,
+      adventureProgress,
+    ],
+  );
+
+  const openLeaderboardModal = useCallback(
+    (tabOverride?: LeaderboardTab) => {
+      setLeaderboardLaunch({
+        tab: tabOverride ?? headerRecord.defaultTab,
+        soloHard: headerRecord.defaultSoloHard,
+        stageId: headerRecord.defaultStageId,
+      });
+      setLeaderboardModalOpen(true);
+    },
+    [headerRecord.defaultSoloHard, headerRecord.defaultStageId, headerRecord.defaultTab],
+  );
+
   const isGameEnded =
     gameState.gameOver ||
     (activeMode === 'adventure' &&
@@ -3322,7 +3476,7 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
               <button
                 type="button"
                 className="secondary-btn"
-                onClick={() => setDailyModalOpen(true)}
+                onClick={() => openLeaderboardModal('daily')}
               >
                 🏆 Top 10 Diário
               </button>
@@ -3385,16 +3539,23 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
           <div className="score-strip">
             <div className="score-box">
               <span className="score-label">PONTOS</span>
-              <span className="score-value">{gameState.score}</span>
+              <span className="score-value">{gameState.score.toLocaleString('pt-BR')}</span>
             </div>
-            <div className={`score-box score-best ${gameState.hardMode ? 'is-hard-best' : ''}`}>
+            <button
+              type="button"
+              className={`score-box score-best score-best-btn ${headerRecord.isHard ? 'is-hard-best' : ''}`}
+              onClick={() => openLeaderboardModal()}
+              aria-label="Abrir ranking Top 10"
+              title="Ver ranking Top 10"
+            >
               <span className="score-label">
-                {gameState.hardMode ? 'RECORDE 🔥' : 'RECORDE'}
+                <span className="score-trophy" aria-hidden="true">
+                  🏆
+                </span>
+                {headerRecord.label}
               </span>
-              <span className="score-value">
-                {gameState.hardMode ? hardBestScore : bestScore}
-              </span>
-            </div>
+              <span className="score-value">{headerRecord.value.toLocaleString('pt-BR')}</span>
+            </button>
           </div>
         </header>
 
@@ -3514,21 +3675,11 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
                 ✦ Diário #{dailyInfo.dayNumber}
                 {dailyStreak > 0 ? ` • 🔥${dailyStreak}d` : ''}
               </span>
-              <span className="daily-best">
-                Melhor: <strong>{dailyBest.toLocaleString('pt-BR')}</strong>
-              </span>
-              <button
-                type="button"
-                className="daily-rank-btn"
-                onClick={() => setDailyModalOpen(true)}
-              >
-                🏆 Top 10
-              </button>
-            </div>
-            <div className="daily-strip-bottom">
               <span className="daily-phenomenon-title">
                 {dailyInfo.phenomenon.icon} {dailyInfo.phenomenon.name}
               </span>
+            </div>
+            <div className="daily-strip-bottom">
               <div className="daily-strip-tags">
                 {getDailyModifierTags(dailyInfo, gameState.moves).map((tag) => (
                   <span
@@ -4106,24 +4257,47 @@ export const App: React.FC<AppProps> = ({ onOpenStats }) => {
         onCancel={() => setPendingConfirm(null)}
       />
 
-      <DailyLeaderboardModal
-        open={dailyModalOpen}
+      <LeaderboardModal
+        open={leaderboardModalOpen}
+        initialTab={leaderboardLaunch.tab}
+        initialSoloHard={leaderboardLaunch.soloHard}
+        initialStageId={leaderboardLaunch.stageId}
         dailyInfo={dailyInfo}
         clientId={telemetryClientIdRef.current}
-        currentScore={activeMode === 'daily' ? gameState.score : 0}
-        dailyBest={dailyBest}
-        supernovas={gameState.supernovas}
-        moves={gameState.moves}
         defaultName={playerName}
-        onNameChange={handleNameChange}
-        onSynced={(syncedName, syncedScore) => {
-          dailySyncRef.current = {
-            dateKey: dailyInfo.dateKey,
-            score: syncedScore,
-            name: syncedName,
-          };
+        soloBest={{
+          score: Math.max(activeMode === 'solo' && !gameState.hardMode ? gameState.score : 0, bestScore),
+          supernovas: activeMode === 'solo' && !gameState.hardMode ? gameState.supernovas : 0,
+          moves: activeMode === 'solo' && !gameState.hardMode ? gameState.moves : 0,
         }}
-        onClose={() => setDailyModalOpen(false)}
+        hardBest={{
+          score: Math.max(activeMode === 'solo' && gameState.hardMode ? gameState.score : 0, hardBestScore),
+          supernovas: activeMode === 'solo' && gameState.hardMode ? gameState.supernovas : 0,
+          moves: activeMode === 'solo' && gameState.hardMode ? gameState.moves : 0,
+        }}
+        dailyBest={{
+          score: Math.max(activeMode === 'daily' ? gameState.score : 0, dailyBest),
+          supernovas: activeMode === 'daily' ? gameState.supernovas : 0,
+          moves: activeMode === 'daily' ? gameState.moves : 0,
+        }}
+        adventureProgress={adventureProgress}
+        onNameChange={handleNameChange}
+        onSynced={(boardKey, syncedName, syncedScore) => {
+          if (boardKey === `daily:${dailyInfo.dateKey}`) {
+            dailySyncRef.current = {
+              dateKey: dailyInfo.dateKey,
+              score: syncedScore,
+              name: syncedName,
+            };
+          } else if (boardKey === 'solo' || boardKey === 'solo-hard') {
+            soloSyncRef.current = {
+              board: boardKey,
+              score: syncedScore,
+              name: syncedName,
+            };
+          }
+        }}
+        onClose={() => setLeaderboardModalOpen(false)}
       />
 
       {isDragging && (

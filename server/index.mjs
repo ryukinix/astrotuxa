@@ -5,7 +5,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { createStatsStore } from './stats.mjs';
-import { createRoomManager, sanitizeName } from './rooms.mjs';
+import { createRoomManager } from './rooms.mjs';
+import {
+  createLeaderboardStore,
+  DATE_KEY_RE,
+  SOLO_BOARDS,
+  STAGE_ID_RE,
+} from './leaderboards.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -33,56 +39,17 @@ const roomManager = createRoomManager();
 
 const DAILY_LEADERBOARD_FILE =
   process.env.DAILY_DATA_FILE || path.join(os.tmpdir(), 'astrotuxa-daily-leaderboard.json');
+const LEADERBOARDS_DATA_FILE =
+  process.env.LEADERBOARDS_DATA_FILE ||
+  path.join(path.dirname(DAILY_LEADERBOARD_FILE), 'leaderboards.json');
 const STATS_DATA_FILE =
   process.env.STATS_DATA_FILE ||
   path.join(path.dirname(DAILY_LEADERBOARD_FILE), 'usage-stats.json');
 const statsStore = createStatsStore(STATS_DATA_FILE);
-const MAX_DAILY_ENTRIES = 10;
-const MAX_DAILY_DAYS = 30;
-const DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
-
-/** @type {Record<string, Array<{ name: string; score: number; supernovas: number; moves: number; updatedAt: number; clientId?: string }>>} */
-let dailyLeaderboards = {};
-const CLIENT_ID_RE = /^[a-zA-Z0-9_-]{4,48}$/;
-
-function toPublicDailyEntries(entries) {
-  return (entries || []).map((e) => ({
-    name: e.name,
-    score: e.score,
-    supernovas: e.supernovas,
-    moves: e.moves,
-    updatedAt: e.updatedAt,
-  }));
-}
-
-function loadDailyLeaderboards() {
-  try {
-    if (fs.existsSync(DAILY_LEADERBOARD_FILE)) {
-      const parsed = JSON.parse(fs.readFileSync(DAILY_LEADERBOARD_FILE, 'utf8'));
-      if (parsed && typeof parsed === 'object') {
-        dailyLeaderboards = parsed;
-      }
-    }
-  } catch {
-    dailyLeaderboards = {};
-  }
-}
-
-function saveDailyLeaderboards() {
-  try {
-    const keys = Object.keys(dailyLeaderboards).sort().reverse();
-    if (keys.length > MAX_DAILY_DAYS) {
-      for (const oldKey of keys.slice(MAX_DAILY_DAYS)) {
-        delete dailyLeaderboards[oldKey];
-      }
-    }
-    fs.writeFileSync(DAILY_LEADERBOARD_FILE, JSON.stringify(dailyLeaderboards), 'utf8');
-  } catch {
-    // Ignore persistence errors on read-only filesystems
-  }
-}
-
-loadDailyLeaderboards();
+const leaderboardStore = createLeaderboardStore({
+  dailyFile: DAILY_LEADERBOARD_FILE,
+  boardsFile: LEADERBOARDS_DATA_FILE,
+});
 
 function sendJson(res, statusCode, payload, cors = false) {
   const headers = {
@@ -98,14 +65,34 @@ function sendJson(res, statusCode, payload, cors = false) {
   res.end(JSON.stringify(payload));
 }
 
+function sendCorsNoContent(res) {
+  res.writeHead(204, {
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type',
+  });
+  res.end();
+}
+
+function readJsonBody(req, res, onParsed) {
+  let body = '';
+  req.on('data', (chunk) => {
+    body += chunk;
+    if (body.length > 4096) req.destroy();
+  });
+  req.on('end', () => {
+    try {
+      const parsed = JSON.parse(body || '{}');
+      onParsed(parsed && typeof parsed === 'object' ? parsed : {});
+    } catch {
+      sendJson(res, 400, { error: 'Invalid JSON payload.' }, true);
+    }
+  });
+}
+
 function handleDailyApi(req, res, dateKey) {
   if (req.method === 'OPTIONS') {
-    res.writeHead(204, {
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type',
-    });
-    res.end();
+    sendCorsNoContent(res);
     return;
   }
 
@@ -115,101 +102,84 @@ function handleDailyApi(req, res, dateKey) {
   }
 
   if (req.method === 'GET') {
-    const entries = toPublicDailyEntries(dailyLeaderboards[dateKey] || []);
-    sendJson(res, 200, { dateKey, entries }, true);
+    sendJson(res, 200, { dateKey, entries: leaderboardStore.getDailyBoard(dateKey) }, true);
     return;
   }
 
   if (req.method === 'POST') {
-    let body = '';
-    req.on('data', (chunk) => {
-      body += chunk;
-      if (body.length > 4096) req.destroy();
-    });
-    req.on('end', () => {
-      try {
-        const parsed = JSON.parse(body || '{}');
-        const name = sanitizeName(parsed.name, 'Viajante');
-        const previousName =
-          typeof parsed.previousName === 'string' && parsed.previousName.trim()
-            ? sanitizeName(parsed.previousName, '')
-            : '';
-        const rawClientId = typeof parsed.clientId === 'string' ? parsed.clientId.trim() : '';
-        const clientId = CLIENT_ID_RE.test(rawClientId) ? rawClientId : '';
-        const score = Math.max(0, Math.min(9_999_999, Math.floor(Number(parsed.score) || 0)));
-        const supernovas = Math.max(0, Math.min(999, Math.floor(Number(parsed.supernovas) || 0)));
-        const moves = Math.max(0, Math.min(9999, Math.floor(Number(parsed.moves) || 0)));
-
-        const list = Array.isArray(dailyLeaderboards[dateKey])
-          ? dailyLeaderboards[dateKey].slice()
-          : [];
-        const normalized = name.toLocaleLowerCase('pt-BR');
-        const prevNormalized = previousName ? previousName.toLocaleLowerCase('pt-BR') : '';
-
-        let existingIdx = -1;
-        if (clientId) {
-          existingIdx = list.findIndex((e) => e.clientId && e.clientId === clientId);
-        }
-        if (existingIdx < 0 && prevNormalized) {
-          existingIdx = list.findIndex(
-            (e) =>
-              (!e.clientId || e.clientId === clientId) &&
-              e.name.toLocaleLowerCase('pt-BR') === prevNormalized,
-          );
-        }
-        if (existingIdx < 0) {
-          existingIdx = list.findIndex(
-            (e) =>
-              (!e.clientId || !clientId || e.clientId === clientId) &&
-              e.name.toLocaleLowerCase('pt-BR') === normalized,
-          );
-        }
-
-        if (score <= 0 && existingIdx < 0) {
-          sendJson(res, 200, { dateKey, entries: toPublicDailyEntries(list) }, true);
-          return;
-        }
-
-        if (existingIdx >= 0) {
-          const prev = list[existingIdx];
-          const bestScore = Math.max(prev.score, score);
-          const improved = score > prev.score;
-          list[existingIdx] = {
-            name,
-            score: bestScore,
-            supernovas: improved ? supernovas : Math.max(prev.supernovas, supernovas),
-            moves: improved ? moves : prev.moves,
-            updatedAt: improved ? Date.now() : prev.updatedAt,
-            ...(clientId ? { clientId } : prev.clientId ? { clientId: prev.clientId } : {}),
-          };
-        } else {
-          list.push({
-            name,
-            score,
-            supernovas,
-            moves,
-            updatedAt: Date.now(),
-            ...(clientId ? { clientId } : {}),
-          });
-        }
-
-        list.sort((a, b) => b.score - a.score || b.supernovas - a.supernovas || a.updatedAt - b.updatedAt);
-        dailyLeaderboards[dateKey] = list.slice(0, MAX_DAILY_ENTRIES);
-        saveDailyLeaderboards();
-
-        sendJson(
-          res,
-          200,
-          { dateKey, entries: toPublicDailyEntries(dailyLeaderboards[dateKey]) },
-          true,
-        );
-      } catch {
-        sendJson(res, 400, { error: 'Invalid JSON payload.' }, true);
-      }
+    readJsonBody(req, res, (parsed) => {
+      const entries = leaderboardStore.submitDaily(dateKey, parsed);
+      sendJson(res, 200, { dateKey, entries }, true);
     });
     return;
   }
 
+  sendJson(res, 405, { error: 'Method not allowed.' }, true);
+}
+
+function handleSoloLeaderboardApi(req, res, boardId) {
+  if (req.method === 'OPTIONS') {
+    sendCorsNoContent(res);
+    return;
+  }
+  if (!SOLO_BOARDS.has(boardId)) {
+    sendJson(res, 404, { error: 'Unknown leaderboard.' }, true);
+    return;
+  }
+  if (req.method === 'GET') {
+    sendJson(res, 200, { board: boardId, entries: leaderboardStore.getScoreBoard(boardId) }, true);
+    return;
+  }
+  if (req.method === 'POST') {
+    readJsonBody(req, res, (parsed) => {
+      const entries = leaderboardStore.submitScore(boardId, parsed);
+      sendJson(res, 200, { board: boardId, entries }, true);
+    });
+    return;
+  }
+  sendJson(res, 405, { error: 'Method not allowed.' }, true);
+}
+
+function handleAdventureLeaderboardApi(req, res, stageId) {
+  if (req.method === 'OPTIONS') {
+    sendCorsNoContent(res);
+    return;
+  }
+  if (!STAGE_ID_RE.test(stageId)) {
+    sendJson(res, 400, { error: 'Invalid stage ID.' }, true);
+    return;
+  }
+  if (req.method === 'GET') {
+    sendJson(
+      res,
+      200,
+      { board: 'adventure', stageId, entries: leaderboardStore.getAdventureBoard(stageId) },
+      true,
+    );
+    return;
+  }
+  if (req.method === 'POST') {
+    readJsonBody(req, res, (parsed) => {
+      const entries = leaderboardStore.submitAdventure(stageId, parsed);
+      sendJson(res, 200, { board: 'adventure', stageId, entries }, true);
+    });
+    return;
+  }
+  sendJson(res, 405, { error: 'Method not allowed.' }, true);
+}
+
+function handleLeaderboardRenameApi(req, res) {
+  if (req.method === 'OPTIONS') {
+    sendCorsNoContent(res);
+    return;
+  }
+  if (req.method === 'POST') {
+    readJsonBody(req, res, (parsed) => {
+      const result = leaderboardStore.renamePlayer(parsed);
+      sendJson(res, 200, { ok: true, updated: result.updated }, true);
+    });
+    return;
+  }
   sendJson(res, 405, { error: 'Method not allowed.' }, true);
 }
 
@@ -308,6 +278,23 @@ function handleStatic(req, res) {
   const dailyMatch = urlObj.pathname.match(/^\/api\/daily\/([^/]+)$/);
   if (dailyMatch) {
     handleDailyApi(req, res, decodeURIComponent(dailyMatch[1]));
+    return;
+  }
+
+  if (urlObj.pathname === '/api/leaderboard/rename') {
+    handleLeaderboardRenameApi(req, res);
+    return;
+  }
+
+  const soloBoardMatch = urlObj.pathname.match(/^\/api\/leaderboard\/(solo|solo-hard)$/);
+  if (soloBoardMatch) {
+    handleSoloLeaderboardApi(req, res, soloBoardMatch[1]);
+    return;
+  }
+
+  const advBoardMatch = urlObj.pathname.match(/^\/api\/leaderboard\/adventure\/([^/]+)$/);
+  if (advBoardMatch) {
+    handleAdventureLeaderboardApi(req, res, decodeURIComponent(advBoardMatch[1]));
     return;
   }
 
