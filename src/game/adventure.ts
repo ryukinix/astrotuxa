@@ -414,12 +414,10 @@ export const ADVENTURE_STAGES: AdventureStage[] = [
     modifiers: {
       blockedCells: [
         { row: 1, col: 1 },
-        { row: 1, col: 4 },
-        { row: 4, col: 1 },
         { row: 4, col: 4 },
       ],
-      gravityInterval: 6,
-      debrisInterval: 6,
+      gravityInterval: 8,
+      debrisInterval: 8,
       initialTiles: [
         { row: 0, col: 2, value: STAR_VALUE },
         { row: 0, col: 3, value: 6 },
